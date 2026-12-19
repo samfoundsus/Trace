@@ -1,9 +1,12 @@
 package com.example.ui.home
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.Spring
@@ -11,10 +14,15 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -41,6 +49,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -56,21 +68,26 @@ import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -80,10 +97,14 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntSize
@@ -113,11 +134,47 @@ fun HomeScreen(
 ) {
     val projects by viewModel.projects.collectAsStateWithLifecycle()
     val recentImages by viewModel.recentImages.collectAsStateWithLifecycle()
+    val hasLoadedRecents by viewModel.hasLoadedRecents.collectAsStateWithLifecycle()
+    val pendingDeletion by viewModel.pendingDeletion.collectAsStateWithLifecycle()
     val thumbnails by viewModel.thumbnails.collectAsStateWithLifecycle()
     val isImporting by viewModel.isImporting.collectAsStateWithLifecycle()
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val animationsEnabled = rememberAnimationsEnabled()
+    val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
+
+    var selectedRecentIds by rememberSaveable(
+        stateSaver = listSaver<Set<String>, String>(
+            save = { it.toList() },
+            restore = { it.toSet() }
+        )
+    ) { mutableStateOf(emptySet()) }
+
+    val isSelectionMode by remember {
+        derivedStateOf { selectedRecentIds.isNotEmpty() }
+    }
+
+    var lastSelectionCount by rememberSaveable { mutableStateOf(0) }
+    if (selectedRecentIds.isNotEmpty()) {
+        lastSelectionCount = selectedRecentIds.size
+    }
+
+    // Prune any selected IDs that are no longer present once Recent images have loaded.
+    LaunchedEffect(recentImages, hasLoadedRecents) {
+        if (hasLoadedRecents && selectedRecentIds.isNotEmpty()) {
+            val validIds = recentImages.mapTo(HashSet()) { it.id }
+            val filtered = selectedRecentIds.filterTo(LinkedHashSet()) { it in validIds }
+            if (filtered.size != selectedRecentIds.size) {
+                selectedRecentIds = filtered
+            }
+        }
+    }
+
+    // System back exits selection mode and clears selection.
+    BackHandler(enabled = isSelectionMode) {
+        selectedRecentIds = emptySet()
+    }
 
     var projectToRename by remember { mutableStateOf<SavedProject?>(null) }
     var lastRenameProject by remember { mutableStateOf<SavedProject?>(null) }
@@ -137,7 +194,7 @@ fun HomeScreen(
     // Stagger items only on the first load, not on subsequent scrolls
     var hasCompletedFirstLoadStagger by rememberSaveable { mutableStateOf(false) }
     val hasAnyItems by remember {
-        androidx.compose.runtime.derivedStateOf {
+        derivedStateOf {
             projects.isNotEmpty() || recentImages.isNotEmpty()
         }
     }
@@ -157,6 +214,40 @@ fun HomeScreen(
             duration = SnackbarDuration.Short
         )
         viewModel.consumeSnackbarMessage()
+    }
+
+    val undoLabel = stringResource(R.string.snackbar_undo)
+    LaunchedEffect(pendingDeletion?.id) {
+        val pending = pendingDeletion
+        if (pending == null) {
+            if (snackbarHostState.currentSnackbarData?.visuals?.actionLabel == undoLabel) {
+                snackbarHostState.currentSnackbarData?.dismiss()
+            }
+            return@LaunchedEffect
+        }
+        snackbarHostState.currentSnackbarData?.dismiss()
+        val message = context.resources.getQuantityString(
+            R.plurals.snackbar_recent_removed,
+            pending.count,
+            pending.count
+        )
+        val result = snackbarHostState.showSnackbar(
+            message = message,
+            actionLabel = undoLabel,
+            duration = SnackbarDuration.Indefinite
+        )
+        when (result) {
+            SnackbarResult.ActionPerformed -> {
+                viewModel.undoPendingDeletion(pending.id)
+            }
+            SnackbarResult.Dismissed -> {
+                // Only commit when the user dismissed/swiped the snackbar; rotation cancels this
+                // coroutine with CancellationException instead of returning Dismissed.
+                if (viewModel.pendingDeletion.value?.id == pending.id) {
+                    viewModel.commitPendingDeletion(pending.id)
+                }
+            }
+        }
     }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
@@ -185,8 +276,15 @@ fun HomeScreen(
         TraceMotion.DURATION_CONTAINER_TRANSFORM,
         animationsEnabled
     )
+    val barTransitionDuration = TraceMotion.duration(
+        TraceMotion.DURATION_PILL,
+        animationsEnabled
+    )
 
     val settingsBtnInteraction = remember { MutableInteractionSource() }
+    val closeBtnInteraction = remember { MutableInteractionSource() }
+    val selectAllBtnInteraction = remember { MutableInteractionSource() }
+    val deleteBtnInteraction = remember { MutableInteractionSource() }
     val fabInteraction = remember { MutableInteractionSource() }
 
     val fabSharedModifier = if (
@@ -230,69 +328,179 @@ fun HomeScreen(
             }
         },
         topBar = {
-            LargeTopAppBar(
-                title = {
-                    Text(
-                        text = stringResource(R.string.home_title),
-                        style = MaterialTheme.typography.headlineLarge,
-                        modifier = Modifier.graphicsLayer {
-                            // Read collapsedFraction inside graphicsLayer so scroll does not recompose the top bar
-                            val collapsedFraction = scrollBehavior.state.collapsedFraction
-                            val titleScale = 1f - (collapsedFraction * 0.04f)
-                            scaleX = titleScale
-                            scaleY = titleScale
-                            transformOrigin = TransformOrigin(0f, 0.5f)
-                        }
+            Crossfade(
+                targetState = isSelectionMode,
+                animationSpec = tween(durationMillis = barTransitionDuration),
+                label = "home_top_bar_crossfade"
+            ) { selectionActive ->
+                if (selectionActive) {
+                    TopAppBar(
+                        navigationIcon = {
+                            IconButton(
+                                onClick = { selectedRecentIds = emptySet() },
+                                interactionSource = closeBtnInteraction,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .pressScale(closeBtnInteraction)
+                                    .testTag("home_selection_close_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = stringResource(R.string.cd_close_selection),
+                                    tint = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        },
+                        title = {
+                            Text(
+                                text = stringResource(
+                                    R.string.home_selection_count,
+                                    if (isSelectionMode) selectedRecentIds.size else lastSelectionCount
+                                ),
+                                style = MaterialTheme.typography.titleLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("home_selection_count")
+                            )
+                        },
+                        actions = {
+                            IconButton(
+                                onClick = {
+                                    selectedRecentIds = recentImages.mapTo(LinkedHashSet()) { it.id }
+                                },
+                                interactionSource = selectAllBtnInteraction,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .pressScale(selectAllBtnInteraction)
+                                    .testTag("home_select_all_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.SelectAll,
+                                    contentDescription = stringResource(R.string.cd_select_all),
+                                    tint = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    val idsToDelete = selectedRecentIds
+                                    selectedRecentIds = emptySet()
+                                    viewModel.deleteRecentImages(idsToDelete)
+                                },
+                                interactionSource = deleteBtnInteraction,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .pressScale(deleteBtnInteraction)
+                                    .testTag("home_delete_selected_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Delete,
+                                    contentDescription = stringResource(R.string.cd_delete_selected),
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                            titleContentColor = MaterialTheme.colorScheme.onSurface,
+                            navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
+                            actionIconContentColor = MaterialTheme.colorScheme.onSurface
+                        ),
+                        modifier = Modifier.testTag("home_selection_bar")
                     )
-                },
-                actions = {
-                    IconButton(
-                        onClick = onOpenSettings,
-                        interactionSource = settingsBtnInteraction,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .pressScale(settingsBtnInteraction)
-                            .testTag("home_settings_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Settings,
-                            contentDescription = stringResource(R.string.settings_title),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.largeTopAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                    titleContentColor = MaterialTheme.colorScheme.onSurface
-                ),
-                scrollBehavior = scrollBehavior
-            )
+                } else {
+                    LargeTopAppBar(
+                        title = {
+                            Text(
+                                text = stringResource(R.string.home_title),
+                                style = MaterialTheme.typography.headlineLarge,
+                                modifier = Modifier.graphicsLayer {
+                                    // Read collapsedFraction inside graphicsLayer so scroll does not recompose the top bar
+                                    val collapsedFraction = scrollBehavior.state.collapsedFraction
+                                    val titleScale = 1f - (collapsedFraction * 0.04f)
+                                    scaleX = titleScale
+                                    scaleY = titleScale
+                                    transformOrigin = TransformOrigin(0f, 0.5f)
+                                }
+                            )
+                        },
+                        actions = {
+                            IconButton(
+                                onClick = onOpenSettings,
+                                interactionSource = settingsBtnInteraction,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .pressScale(settingsBtnInteraction)
+                                    .testTag("home_settings_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Settings,
+                                    contentDescription = stringResource(R.string.settings_title),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        },
+                        colors = TopAppBarDefaults.largeTopAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                            titleContentColor = MaterialTheme.colorScheme.onSurface
+                        ),
+                        scrollBehavior = scrollBehavior
+                    )
+                }
+            }
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = launchPicker,
-                interactionSource = fabInteraction,
-                shape = CircleShape,
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                icon = {
-                    Icon(
-                        imageVector = Icons.Default.Add,
-                        contentDescription = null
+            AnimatedVisibility(
+                visible = !isSelectionMode,
+                enter = slideInVertically(
+                    initialOffsetY = { it },
+                    animationSpec = tween(
+                        durationMillis = barTransitionDuration,
+                        easing = TraceMotion.EmphasizedDecelerateEasing
                     )
-                },
-                text = {
-                    Text(
-                        text = stringResource(R.string.home_choose_image),
-                        style = MaterialTheme.typography.labelLarge
+                ) + fadeIn(
+                    animationSpec = tween(
+                        durationMillis = barTransitionDuration,
+                        easing = TraceMotion.StandardDecelerateEasing
                     )
-                },
-                modifier = Modifier
-                    .then(fabSharedModifier)
-                    .pressScale(fabInteraction)
-                    .testTag("choose_image_button")
-            )
+                ),
+                exit = slideOutVertically(
+                    targetOffsetY = { it },
+                    animationSpec = tween(
+                        durationMillis = barTransitionDuration,
+                        easing = TraceMotion.EmphasizedAccelerateEasing
+                    )
+                ) + fadeOut(
+                    animationSpec = tween(
+                        durationMillis = barTransitionDuration,
+                        easing = TraceMotion.StandardAccelerateEasing
+                    )
+                )
+            ) {
+                ExtendedFloatingActionButton(
+                    onClick = launchPicker,
+                    interactionSource = fabInteraction,
+                    shape = CircleShape,
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = null
+                        )
+                    },
+                    text = {
+                        Text(
+                            text = stringResource(R.string.home_choose_image),
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    },
+                    modifier = Modifier
+                        .then(fabSharedModifier)
+                        .pressScale(fabInteraction)
+                        .testTag("choose_image_button")
+                )
+            }
         }
     ) { innerPadding ->
         BoxWithConstraints(
@@ -308,241 +516,274 @@ fun HomeScreen(
                 else -> 2
             }
 
-            if (!hasAnyItems) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 16.dp, vertical = 64.dp)
-                        .testTag("home_empty_state"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = stringResource(R.string.home_empty_state),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+            Crossfade(
+                targetState = hasAnyItems,
+                animationSpec = tween(
+                    durationMillis = TraceMotion.duration(
+                        TraceMotion.DURATION_MEDIUM,
+                        animationsEnabled
                     )
-                }
-            } else {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(columnCount),
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .widthIn(max = 840.dp)
-                        .testTag("home_grid"),
-                    contentPadding = PaddingValues(
-                        start = 16.dp,
-                        end = 16.dp,
-                        top = 0.dp,
-                        bottom = 104.dp
-                    ),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    if (projects.isNotEmpty()) {
-                        item(
-                            key = "header_projects",
-                            contentType = "section_header",
-                            span = { GridItemSpan(maxLineSpan) }
-                        ) {
-                            Text(
-                                text = stringResource(R.string.home_projects_section),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier
-                                    .animateItem(
-                                        fadeInSpec = if (animationsEnabled) {
-                                            tween(TraceMotion.DURATION_PILL, easing = TraceMotion.StandardDecelerateEasing)
-                                        } else null,
-                                        placementSpec = if (animationsEnabled) {
-                                            spring(
-                                                dampingRatio = Spring.DampingRatioNoBouncy,
-                                                stiffness = Spring.StiffnessMediumLow
-                                            )
-                                        } else null,
-                                        fadeOutSpec = if (animationsEnabled) {
-                                            tween(TraceMotion.DURATION_QUICK, easing = TraceMotion.StandardAccelerateEasing)
-                                        } else null
-                                    )
-                                    .padding(top = 24.dp, bottom = 4.dp)
-                                    .testTag("projects_section_header")
-                            )
-                        }
-
-                        itemsIndexed(
-                            items = projects,
-                            key = { _, project -> "project_${project.id}" },
-                            contentType = { _, _ -> "project_card" }
-                        ) { index, project ->
-                            val sharedModifier = if (
-                                sharedTransitionScope != null && animatedVisibilityScope != null
-                            ) {
-                                with(sharedTransitionScope) {
-                                    Modifier.sharedBounds(
-                                        sharedContentState = rememberSharedContentState(
-                                            key = "trace_bounds_project_${project.id}"
-                                        ),
-                                        animatedVisibilityScope = animatedVisibilityScope,
-                                        boundsTransform = { _, _ ->
-                                            tween(
-                                                durationMillis = containerDuration,
-                                                easing = TraceMotion.EmphasizedEasing
-                                            )
-                                        }
-                                    )
-                                }
-                            } else {
-                                Modifier
-                            }
-
-                            val itemPlacementModifier = Modifier.animateItem(
-                                fadeInSpec = if (animationsEnabled) {
-                                    tween(
-                                        durationMillis = TraceMotion.DURATION_MEDIUM,
-                                        easing = TraceMotion.EmphasizedDecelerateEasing
-                                    )
-                                } else null,
-                                placementSpec = if (animationsEnabled) {
-                                    spring(
-                                        dampingRatio = Spring.DampingRatioNoBouncy,
-                                        stiffness = Spring.StiffnessMediumLow
-                                    )
-                                } else null,
-                                fadeOutSpec = if (animationsEnabled) {
-                                    tween(
-                                        durationMillis = TraceMotion.DURATION_QUICK,
-                                        easing = TraceMotion.EmphasizedAccelerateEasing
-                                    )
-                                } else null
-                            )
-
-                            StaggeredGridItem(
-                                index = index,
-                                playStagger = !hasCompletedFirstLoadStagger,
-                                modifier = itemPlacementModifier.then(sharedModifier)
-                            ) {
-                                val onClickProject = remember(project.id, onOpenProjectTrace) {
-                                    {
-                                        fabSourceImageId = ""
-                                        onOpenProjectTrace(project.id)
-                                    }
-                                }
-                                val onRenameProject = remember(project) {
-                                    { projectToRename = project }
-                                }
-                                val onDuplicateProject = remember(project.id) {
-                                    { viewModel.duplicateProject(project.id) }
-                                }
-                                val onDeleteProject = remember(project) {
-                                    { projectToDelete = project }
-                                }
-
-                                ProjectThumbnailCard(
-                                    project = project,
-                                    thumbnail = thumbnails["project_${project.id}"],
-                                    onClick = onClickProject,
-                                    onRename = onRenameProject,
-                                    onDuplicate = onDuplicateProject,
-                                    onDelete = onDeleteProject
-                                )
-                            }
-                        }
+                ),
+                label = "home_content_crossfade"
+            ) { showGrid ->
+                if (!showGrid) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 16.dp, vertical = 64.dp)
+                            .testTag("home_empty_state"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = stringResource(R.string.home_empty_state),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
-
-                    if (recentImages.isNotEmpty()) {
-                        item(
-                            key = "header_recent",
-                            contentType = "section_header",
-                            span = { GridItemSpan(maxLineSpan) }
-                        ) {
-                            Text(
-                                text = stringResource(R.string.home_recent_section),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier
-                                    .animateItem(
-                                        fadeInSpec = if (animationsEnabled) {
-                                            tween(TraceMotion.DURATION_PILL, easing = TraceMotion.StandardDecelerateEasing)
-                                        } else null,
-                                        placementSpec = if (animationsEnabled) {
-                                            spring(
-                                                dampingRatio = Spring.DampingRatioNoBouncy,
-                                                stiffness = Spring.StiffnessMediumLow
-                                            )
-                                        } else null,
-                                        fadeOutSpec = if (animationsEnabled) {
-                                            tween(TraceMotion.DURATION_QUICK, easing = TraceMotion.StandardAccelerateEasing)
-                                        } else null
-                                    )
-                                    .padding(top = 24.dp, bottom = 4.dp)
-                                    .testTag("recent_section_header")
-                            )
-                        }
-
-                        itemsIndexed(
-                            items = recentImages,
-                            key = { _, item -> "recent_${item.id}" },
-                            contentType = { _, _ -> "recent_card" }
-                        ) { index, item ->
-                            val sharedModifier = if (
-                                sharedTransitionScope != null &&
-                                animatedVisibilityScope != null &&
-                                fabSourceImageId != item.id
+                } else {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(columnCount),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .widthIn(max = 840.dp)
+                            .testTag("home_grid"),
+                        contentPadding = PaddingValues(
+                            start = 16.dp,
+                            end = 16.dp,
+                            top = 0.dp,
+                            bottom = 104.dp
+                        ),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        if (projects.isNotEmpty()) {
+                            item(
+                                key = "header_projects",
+                                contentType = "section_header",
+                                span = { GridItemSpan(maxLineSpan) }
                             ) {
-                                with(sharedTransitionScope) {
-                                    Modifier.sharedBounds(
-                                        sharedContentState = rememberSharedContentState(
-                                            key = "trace_bounds_${item.id}"
-                                        ),
-                                        animatedVisibilityScope = animatedVisibilityScope,
-                                        boundsTransform = { _, _ ->
-                                            tween(
-                                                durationMillis = containerDuration,
-                                                easing = TraceMotion.EmphasizedEasing
-                                            )
-                                        }
-                                    )
-                                }
-                            } else {
-                                Modifier
+                                Text(
+                                    text = stringResource(R.string.home_projects_section),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .animateItem(
+                                            fadeInSpec = if (animationsEnabled) {
+                                                tween(TraceMotion.DURATION_PILL, easing = TraceMotion.StandardDecelerateEasing)
+                                            } else null,
+                                            placementSpec = if (animationsEnabled) {
+                                                spring(
+                                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                                    stiffness = Spring.StiffnessMediumLow
+                                                )
+                                            } else null,
+                                            fadeOutSpec = if (animationsEnabled) {
+                                                tween(TraceMotion.DURATION_QUICK, easing = TraceMotion.StandardAccelerateEasing)
+                                            } else null
+                                        )
+                                        .padding(top = 24.dp, bottom = 4.dp)
+                                        .testTag("projects_section_header")
+                                )
                             }
 
-                            val itemPlacementModifier = Modifier.animateItem(
-                                fadeInSpec = if (animationsEnabled) {
-                                    tween(
-                                        durationMillis = TraceMotion.DURATION_MEDIUM,
-                                        easing = TraceMotion.EmphasizedDecelerateEasing
-                                    )
-                                } else null,
-                                placementSpec = if (animationsEnabled) {
-                                    spring(
-                                        dampingRatio = Spring.DampingRatioNoBouncy,
-                                        stiffness = Spring.StiffnessMediumLow
-                                    )
-                                } else null,
-                                fadeOutSpec = if (animationsEnabled) {
-                                    tween(
-                                        durationMillis = TraceMotion.DURATION_QUICK,
-                                        easing = TraceMotion.EmphasizedAccelerateEasing
-                                    )
-                                } else null
-                            )
-
-                            StaggeredGridItem(
-                                index = projects.size + index,
-                                playStagger = !hasCompletedFirstLoadStagger,
-                                modifier = itemPlacementModifier.then(sharedModifier)
-                            ) {
-                                val onClickRecent = remember(item.id, onOpenRecentTrace) {
-                                    {
-                                        fabSourceImageId = ""
-                                        viewModel.onRecentImageSelected(item.id, onOpenRecentTrace)
+                            itemsIndexed(
+                                items = projects,
+                                key = { _, project -> "project_${project.id}" },
+                                contentType = { _, _ -> "project_card" }
+                            ) { index, project ->
+                                val sharedModifier = if (
+                                    sharedTransitionScope != null && animatedVisibilityScope != null
+                                ) {
+                                    with(sharedTransitionScope) {
+                                        Modifier.sharedBounds(
+                                            sharedContentState = rememberSharedContentState(
+                                                key = "trace_bounds_project_${project.id}"
+                                            ),
+                                            animatedVisibilityScope = animatedVisibilityScope,
+                                            boundsTransform = { _, _ ->
+                                                tween(
+                                                    durationMillis = containerDuration,
+                                                    easing = TraceMotion.EmphasizedEasing
+                                                )
+                                            }
+                                        )
                                     }
+                                } else {
+                                    Modifier
                                 }
-                                RecentThumbnailCard(
-                                    item = item,
-                                    thumbnail = thumbnails["recent_${item.id}"],
-                                    onClick = onClickRecent
+
+                                val itemPlacementModifier = Modifier.animateItem(
+                                    fadeInSpec = if (animationsEnabled) {
+                                        tween(
+                                            durationMillis = TraceMotion.DURATION_MEDIUM,
+                                            easing = TraceMotion.EmphasizedDecelerateEasing
+                                        )
+                                    } else null,
+                                    placementSpec = if (animationsEnabled) {
+                                        spring(
+                                            dampingRatio = Spring.DampingRatioNoBouncy,
+                                            stiffness = Spring.StiffnessMediumLow
+                                        )
+                                    } else null,
+                                    fadeOutSpec = if (animationsEnabled) {
+                                        tween(
+                                            durationMillis = TraceMotion.DURATION_QUICK,
+                                            easing = TraceMotion.EmphasizedAccelerateEasing
+                                        )
+                                    } else null
                                 )
+
+                                StaggeredGridItem(
+                                    index = index,
+                                    playStagger = !hasCompletedFirstLoadStagger,
+                                    modifier = itemPlacementModifier.then(sharedModifier)
+                                ) {
+                                    val onClickProject = remember(project.id, onOpenProjectTrace) {
+                                        {
+                                            fabSourceImageId = ""
+                                            onOpenProjectTrace(project.id)
+                                        }
+                                    }
+                                    val onRenameProject = remember(project) {
+                                        { projectToRename = project }
+                                    }
+                                    val onDuplicateProject = remember(project.id) {
+                                        { viewModel.duplicateProject(project.id) }
+                                    }
+                                    val onDeleteProject = remember(project) {
+                                        { projectToDelete = project }
+                                    }
+
+                                    ProjectThumbnailCard(
+                                        project = project,
+                                        thumbnail = thumbnails["project_${project.id}"],
+                                        onClick = onClickProject,
+                                        onRename = onRenameProject,
+                                        onDuplicate = onDuplicateProject,
+                                        onDelete = onDeleteProject
+                                    )
+                                }
+                            }
+                        }
+
+                        if (recentImages.isNotEmpty()) {
+                            item(
+                                key = "header_recent",
+                                contentType = "section_header",
+                                span = { GridItemSpan(maxLineSpan) }
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.home_recent_section),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .animateItem(
+                                            fadeInSpec = if (animationsEnabled) {
+                                                tween(TraceMotion.DURATION_PILL, easing = TraceMotion.StandardDecelerateEasing)
+                                            } else null,
+                                            placementSpec = if (animationsEnabled) {
+                                                spring(
+                                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                                    stiffness = Spring.StiffnessMediumLow
+                                                )
+                                            } else null,
+                                            fadeOutSpec = if (animationsEnabled) {
+                                                tween(TraceMotion.DURATION_QUICK, easing = TraceMotion.StandardAccelerateEasing)
+                                            } else null
+                                        )
+                                        .padding(top = 24.dp, bottom = 4.dp)
+                                        .testTag("recent_section_header")
+                                )
+                            }
+
+                            itemsIndexed(
+                                items = recentImages,
+                                key = { _, item -> "recent_${item.id}" },
+                                contentType = { _, _ -> "recent_card" }
+                            ) { index, item ->
+                                val isSelected = item.id in selectedRecentIds
+                                val sharedModifier = if (
+                                    sharedTransitionScope != null &&
+                                    animatedVisibilityScope != null &&
+                                    fabSourceImageId != item.id
+                                ) {
+                                    with(sharedTransitionScope) {
+                                        Modifier.sharedBounds(
+                                            sharedContentState = rememberSharedContentState(
+                                                key = "trace_bounds_${item.id}"
+                                            ),
+                                            animatedVisibilityScope = animatedVisibilityScope,
+                                            boundsTransform = { _, _ ->
+                                                tween(
+                                                    durationMillis = containerDuration,
+                                                    easing = TraceMotion.EmphasizedEasing
+                                                )
+                                            }
+                                        )
+                                    }
+                                } else {
+                                    Modifier
+                                }
+
+                                val itemPlacementModifier = Modifier.animateItem(
+                                    fadeInSpec = if (animationsEnabled) {
+                                        tween(
+                                            durationMillis = TraceMotion.DURATION_MEDIUM,
+                                            easing = TraceMotion.EmphasizedDecelerateEasing
+                                        )
+                                    } else null,
+                                    placementSpec = if (animationsEnabled) {
+                                        spring(
+                                            dampingRatio = Spring.DampingRatioNoBouncy,
+                                            stiffness = Spring.StiffnessMediumLow
+                                        )
+                                    } else null,
+                                    fadeOutSpec = if (animationsEnabled) {
+                                        tween(
+                                            durationMillis = TraceMotion.DURATION_QUICK,
+                                            easing = TraceMotion.EmphasizedAccelerateEasing
+                                        )
+                                    } else null
+                                )
+
+                                StaggeredGridItem(
+                                    index = projects.size + index,
+                                    playStagger = !hasCompletedFirstLoadStagger,
+                                    modifier = itemPlacementModifier.then(sharedModifier)
+                                ) {
+                                    val onClickRecent = remember(item.id, isSelectionMode, onOpenRecentTrace) {
+                                        {
+                                            if (isSelectionMode) {
+                                                selectedRecentIds = if (item.id in selectedRecentIds) {
+                                                    selectedRecentIds - item.id
+                                                } else {
+                                                    selectedRecentIds + item.id
+                                                }
+                                            } else {
+                                                fabSourceImageId = ""
+                                                viewModel.onRecentImageSelected(item.id, onOpenRecentTrace)
+                                            }
+                                        }
+                                    }
+                                    val onLongClickRecent = remember(item.id, haptics) {
+                                        {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            selectedRecentIds = if (item.id in selectedRecentIds) {
+                                                selectedRecentIds - item.id
+                                            } else {
+                                                selectedRecentIds + item.id
+                                            }
+                                        }
+                                    }
+                                    RecentThumbnailCard(
+                                        item = item,
+                                        thumbnail = thumbnails["recent_${item.id}"],
+                                        isSelectionMode = isSelectionMode,
+                                        isSelected = isSelected,
+                                        onClick = onClickRecent,
+                                        onLongClick = onLongClickRecent
+                                    )
+                                }
                             }
                         }
                     }
@@ -873,35 +1114,132 @@ private fun ProjectThumbnailCard(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun RecentThumbnailCard(
     item: RecentImageItem,
     thumbnail: ImageBitmap?,
+    isSelectionMode: Boolean,
+    isSelected: Boolean,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val animationsEnabled = rememberAnimationsEnabled()
     val interactionSource = remember { MutableInteractionSource() }
     val cardShape = RoundedCornerShape(20.dp)
-    Surface(
-        onClick = onClick,
-        interactionSource = interactionSource,
-        shape = cardShape,
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        tonalElevation = 0.dp,
-        shadowElevation = 0.dp,
+
+    val selectionScale by animateFloatAsState(
+        targetValue = if (isSelected) 0.92f else 1f,
+        animationSpec = if (animationsEnabled) {
+            spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = Spring.StiffnessMedium
+            )
+        } else {
+            snap()
+        },
+        label = "recent_selection_scale"
+    )
+
+    val badgeAlpha by animateFloatAsState(
+        targetValue = if (isSelectionMode) 1f else 0f,
+        animationSpec = if (animationsEnabled) {
+            tween(
+                durationMillis = TraceMotion.DURATION_QUICK,
+                easing = TraceMotion.StandardEasing
+            )
+        } else {
+            snap()
+        },
+        label = "recent_badge_alpha"
+    )
+
+    val selectedCd = stringResource(R.string.cd_recent_image_selected)
+    val notSelectedCd = stringResource(R.string.cd_recent_image_not_selected)
+
+    Box(
         modifier = modifier
             .fillMaxWidth()
             .aspectRatio(1f)
-            .pressScale(interactionSource)
+            .semantics {
+                if (isSelectionMode) {
+                    selected = isSelected
+                }
+            }
             .testTag("recent_image_${item.id}")
     ) {
-        if (thumbnail != null) {
-            Image(
-                bitmap = thumbnail,
-                contentDescription = stringResource(R.string.cd_recent_image),
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = selectionScale
+                    scaleY = selectionScale
+                }
+                .pressScale(interactionSource)
+        ) {
+            Surface(
+                shape = cardShape,
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                tonalElevation = 0.dp,
+                shadowElevation = 0.dp,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(cardShape)
+                    .combinedClickable(
+                        interactionSource = interactionSource,
+                        indication = LocalIndication.current,
+                        onClick = onClick,
+                        onLongClick = onLongClick
+                    )
+            ) {
+                if (thumbnail != null) {
+                    Image(
+                        bitmap = thumbnail,
+                        contentDescription = stringResource(R.string.cd_recent_image),
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+
+            if (isSelectionMode || badgeAlpha > 0f) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(10.dp)
+                        .size(24.dp)
+                        .graphicsLayer {
+                            alpha = badgeAlpha
+                        }
+                        .then(
+                            if (isSelected) {
+                                Modifier
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primary)
+                            } else {
+                                Modifier
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.25f))
+                                    .border(width = 2.dp, color = Color.White, shape = CircleShape)
+                            }
+                        )
+                        .semantics {
+                            contentDescription = if (isSelected) selectedCd else notSelectedCd
+                        }
+                        .testTag("recent_check_badge_${item.id}")
+                ) {
+                    if (isSelected) {
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
         }
     }
 }

@@ -11,8 +11,11 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.TraceDatabase
+import com.example.data.local.toEntity
 import com.example.data.repository.ProjectRepository
+import com.example.data.repository.RecentImagesRepository
 import com.example.data.repository.SettingsRepository
+import com.example.domain.model.RecentImageItem
 import com.example.domain.model.SavedProject
 import com.example.domain.model.ThemeMode
 import com.example.domain.model.TimeLapseQuality
@@ -20,14 +23,24 @@ import com.example.domain.usecase.ArSupportStatus
 import com.example.domain.usecase.OutlineProcessor
 import com.example.domain.usecase.PinnedModeLogic
 import com.example.domain.usecase.TimeLapseFrameScheduler
+import com.example.ui.home.HomeViewModel
 import com.example.ui.theme.FixedGoogleDarkColorScheme
 import com.example.ui.theme.FixedGoogleLightColorScheme
 import com.example.ui.theme.isDynamicColorSupported
 import com.example.ui.theme.resolveTraceColorScheme
 import com.example.ui.trace.TraceViewModel
+import org.json.JSONArray
+import org.json.JSONObject
 import com.google.ar.core.ArCoreApk
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -497,5 +510,193 @@ class ExampleRobolectricTest {
         assertTrue(BuildConfig.BUILD_NUMBER >= 1)
         assertEquals(BuildConfig.BUILD_NUMBER + 100, BuildConfig.VERSION_CODE)
         assertTrue(BuildConfig.GIT_COMMIT.isNotBlank())
+    }
+
+    @Test
+    fun `recent images delete removes unshared files and thumbnails and preserves remaining entries`() = runTest {
+        val imagesDir = File(tempDir, "recent_images").apply { mkdirs() }
+        val thumbsDir = File(tempDir, "thumbnails").apply { mkdirs() }
+        val metaFile = File(tempDir, "recent_images_index.json")
+
+        val item1 = createRecentFileFixture(imagesDir, thumbsDir, "r1", 300L)
+        val item2 = createRecentFileFixture(imagesDir, thumbsDir, "r2", 200L)
+        val item3 = createRecentFileFixture(imagesDir, thumbsDir, "r3", 100L)
+        writeRecentMetadataFixture(metaFile, listOf(item1, item2, item3))
+
+        val repo = RecentImagesRepository(context, imagesDir, thumbsDir, metaFile)
+        repo.loadRecentImages()
+        assertEquals(listOf("r1", "r2", "r3"), repo.recentImages.value.map { it.id })
+
+        val removed = repo.deleteRecentImages(setOf("r2"))
+        assertEquals(1, removed.size)
+        assertEquals(1, removed[0].first)
+        assertEquals("r2", removed[0].second.id)
+
+        assertEquals(listOf("r1", "r3"), repo.recentImages.value.map { it.id })
+        assertFalse(File(item2.filePath).exists())
+        assertFalse(File(thumbsDir, "thumb_recent_r2.png").exists())
+        assertTrue(File(item1.filePath).exists())
+        assertTrue(File(thumbsDir, "thumb_recent_r1.png").exists())
+        assertTrue(File(item3.filePath).exists())
+        assertTrue(File(thumbsDir, "thumb_recent_r3.png").exists())
+
+        // Persisted metadata reflects deletion after reload
+        repo.loadRecentImages()
+        assertEquals(listOf("r1", "r3"), repo.recentImages.value.map { it.id })
+    }
+
+    @Test
+    fun `recent images delete keeps file when shared with a project or outside app storage`() = runTest {
+        val imagesDir = File(tempDir, "recent_images").apply { mkdirs() }
+        val thumbsDir = File(tempDir, "thumbnails").apply { mkdirs() }
+        val galleryDir = File(tempDir, "gallery_external").apply { mkdirs() }
+        val metaFile = File(tempDir, "recent_images_index.json")
+
+        val sharedItem = createRecentFileFixture(imagesDir, thumbsDir, "shared", 300L)
+        val unsharedItem = createRecentFileFixture(imagesDir, thumbsDir, "unshared", 200L)
+        val externalFile = File(galleryDir, "original_photo.png").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        val externalThumb = File(thumbsDir, "thumb_recent_external.png").apply { writeBytes(byteArrayOf(4, 5)) }
+        val externalItem = RecentImageItem("external", externalFile.absolutePath, 100L, 100, 100)
+
+        writeRecentMetadataFixture(metaFile, listOf(sharedItem, unsharedItem, externalItem))
+
+        // Insert a saved project that directly references sharedItem.filePath
+        database.projectDao().upsertProject(
+            SavedProject(
+                id = "p_shared",
+                name = "Shared Project",
+                imagePath = sharedItem.filePath
+            ).toEntity()
+        )
+        val protectedPaths = projectRepository.getAllProjectImagePaths()
+        assertTrue(sharedItem.filePath in protectedPaths)
+
+        val repo = RecentImagesRepository(context, imagesDir, thumbsDir, metaFile)
+        repo.loadRecentImages()
+        repo.deleteRecentImages(setOf("shared", "unshared", "external"), protectedPaths)
+
+        assertTrue(repo.recentImages.value.isEmpty())
+        // File shared with project MUST be kept
+        assertTrue(File(sharedItem.filePath).exists())
+        // External gallery file outside imagesDir MUST be kept
+        assertTrue(externalFile.exists())
+        // Unshared private copy MUST be deleted
+        assertFalse(File(unsharedItem.filePath).exists())
+        // All Recent thumbnails MUST be deleted
+        assertFalse(File(thumbsDir, "thumb_recent_shared.png").exists())
+        assertFalse(File(thumbsDir, "thumb_recent_unshared.png").exists())
+        assertFalse(externalThumb.exists())
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `home viewModel delete hides immediately undo restores exact positions and commit respects shared project file`() = runTest {
+        val mainDispatcher = UnconfinedTestDispatcher()
+        Dispatchers.setMain(mainDispatcher)
+        try {
+            val app = ApplicationProvider.getApplicationContext<Application>()
+            val imagesDir = File(tempDir, "recent_images").apply { mkdirs() }
+            val thumbsDir = File(tempDir, "thumbnails").apply { mkdirs() }
+            val metaFile = File(tempDir, "recent_images_index.json")
+
+            val itemA = createRecentFileFixture(imagesDir, thumbsDir, "a", 400L)
+            val itemB = createRecentFileFixture(imagesDir, thumbsDir, "b", 300L)
+            val itemC = createRecentFileFixture(imagesDir, thumbsDir, "c", 200L)
+            val itemD = createRecentFileFixture(imagesDir, thumbsDir, "d", 100L)
+            writeRecentMetadataFixture(metaFile, listOf(itemA, itemB, itemC, itemD))
+
+            // Project shares itemB's file path
+            database.projectDao().upsertProject(
+                SavedProject(
+                    id = "proj_b",
+                    name = "Project B",
+                    imagePath = itemB.filePath
+                ).toEntity()
+            )
+
+            val recentRepo = RecentImagesRepository(context, imagesDir, thumbsDir, metaFile)
+            recentRepo.loadRecentImages()
+            val vm = HomeViewModel(
+                application = app,
+                recentRepository = recentRepo,
+                projectRepository = projectRepository,
+                undoDurationMs = 60_000L
+            )
+
+            withContext(Dispatchers.Default.limitedParallelism(1)) {
+                withTimeout(5_000L) {
+                    // Wait for initial load
+                    assertEquals(listOf("a", "b", "c", "d"), vm.recentImages.first { it.size == 4 }.map { it.id })
+
+                    // Delete b and c -> immediately hidden, files still exist
+                    vm.deleteRecentImages(setOf("b", "c"))
+                    val afterDelete = vm.recentImages.first { it.size == 2 }
+                    assertEquals(listOf("a", "d"), afterDelete.map { it.id })
+                    val pending1 = vm.pendingDeletion.value
+                    assertNotNull(pending1)
+                    assertEquals(2, pending1!!.count)
+                    assertTrue(File(itemB.filePath).exists())
+                    assertTrue(File(itemC.filePath).exists())
+
+                    // Undo -> restored in exact original positions [a, b, c, d]
+                    vm.undoPendingDeletion(pending1.id)
+                    val afterUndo = vm.recentImages.first { it.size == 4 }
+                    assertEquals(listOf("a", "b", "c", "d"), afterUndo.map { it.id })
+                    assertNull(vm.pendingDeletion.value)
+                    assertTrue(File(itemB.filePath).exists())
+                    assertTrue(File(itemC.filePath).exists())
+
+                    // Delete again and commit -> shared file (b) kept, unshared file (c) deleted
+                    vm.deleteRecentImages(setOf("b", "c"))
+                    val pending2 = vm.pendingDeletion.first { it != null }!!
+                    vm.commitPendingDeletion(pending2.id)
+
+                    vm.pendingDeletion.first { it == null }
+                    assertEquals(listOf("a", "d"), recentRepo.recentImages.value.map { it.id })
+                    assertTrue(File(itemB.filePath).exists())
+                    assertFalse(File(itemC.filePath).exists())
+                    assertFalse(File(thumbsDir, "thumb_recent_b.png").exists())
+                    assertFalse(File(thumbsDir, "thumb_recent_c.png").exists())
+                    assertTrue(File(itemA.filePath).exists())
+                    assertTrue(File(itemD.filePath).exists())
+                    assertNotNull(projectRepository.getProjectById("proj_b"))
+                }
+            }
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    private fun createRecentFileFixture(
+        imagesDir: File,
+        thumbsDir: File,
+        id: String,
+        createdAt: Long
+    ): RecentImageItem {
+        val imageFile = File(imagesDir, "trace_$id.png").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        File(thumbsDir, "thumb_recent_$id.png").apply { writeBytes(byteArrayOf(4, 5, 6)) }
+        return RecentImageItem(
+            id = id,
+            filePath = imageFile.absolutePath,
+            createdAt = createdAt,
+            width = 100,
+            height = 100
+        )
+    }
+
+    private fun writeRecentMetadataFixture(metaFile: File, items: List<RecentImageItem>) {
+        val array = JSONArray()
+        items.forEach { item ->
+            array.put(
+                JSONObject().apply {
+                    put("id", item.id)
+                    put("filePath", item.filePath)
+                    put("createdAt", item.createdAt)
+                    put("width", item.width)
+                    put("height", item.height)
+                }
+            )
+        }
+        metaFile.writeText(array.toString())
     }
 }

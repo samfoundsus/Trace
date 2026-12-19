@@ -12,6 +12,17 @@
     <string name="cd_more_options">More options</string>
     <string name="home_menu_choose_image">Choose image</string>
     <string name="home_menu_settings">Settings</string>
+    <string name="home_selection_count">%1$d selected</string>
+    <string name="cd_close_selection">Close selection</string>
+    <string name="cd_select_all">Select all</string>
+    <string name="cd_delete_selected">Delete selected images</string>
+    <string name="cd_recent_image_selected">Selected</string>
+    <string name="cd_recent_image_not_selected">Not selected</string>
+    <string name="snackbar_undo">Undo</string>
+    <plurals name="snackbar_recent_removed">
+        <item quantity="one">%1$d image removed</item>
+        <item quantity="other">%1$d images removed</item>
+    </plurals>
 
     <!-- Project Context Menu & Dialogs -->
     <string name="project_menu_rename">Rename</string>

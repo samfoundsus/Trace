@@ -25,6 +25,13 @@ class ProjectRepository(
         projectDao.getProjectById(projectId)?.toDomain()
     }
 
+    suspend fun getAllProjectImagePaths(): Set<String> = withContext(Dispatchers.IO) {
+        projectDao.getAllProjectsOnce()
+            .map { it.imagePath }
+            .filter { it.isNotBlank() }
+            .toSet()
+    }
+
     suspend fun nextDefaultProjectName(): String = withContext(Dispatchers.IO) {
         val existingNames = projectDao.getAllProjectsOnce().map { it.name.trim() }.toSet()
         var index = existingNames.size + 1

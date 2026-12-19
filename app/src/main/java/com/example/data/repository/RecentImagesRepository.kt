@@ -23,20 +23,23 @@ import java.util.UUID
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-class RecentImagesRepository private constructor(
-    private val appContext: Context
+class RecentImagesRepository internal constructor(
+    private val appContext: Context,
+    private val imagesDirOverride: File? = null,
+    private val thumbnailsDirOverride: File? = null,
+    private val metadataFileOverride: File? = null
 ) {
     private val mutex = Mutex()
 
     // Directory paths resolved lazily without synchronous disk I/O in getters
     private val imagesDir: File
-        get() = File(appContext.filesDir, "recent_images")
+        get() = imagesDirOverride ?: File(appContext.filesDir, "recent_images")
 
     private val thumbnailsDir: File
-        get() = File(appContext.filesDir, "thumbnails")
+        get() = thumbnailsDirOverride ?: File(appContext.filesDir, "thumbnails")
 
     private val metadataFile: File
-        get() = File(appContext.filesDir, "recent_images_index.json")
+        get() = metadataFileOverride ?: File(appContext.filesDir, "recent_images_index.json")
 
     // In-memory LruCache (up to 16 MB) for ~400 px Home thumbnails so we never re-decode
     private val thumbnailMemoryCache = object : LruCache<String, Bitmap>(16 * 1024) {
@@ -70,6 +73,79 @@ class RecentImagesRepository private constructor(
             runCatching { metadataFile.delete() }
             _recentImages.value = emptyList()
         }
+    }
+
+    /**
+     * Permanently removes the given [imageIds] from the Recent list and deletes each item's
+     * private thumbnail file and memory cache entry. The item's full-size image file inside
+     * [imagesDir] is deleted ONLY when it is not referenced by any path in [protectedFilePaths]
+     * (e.g., saved projects) and not shared with any remaining Recent entry. Files outside
+     * [imagesDir] (such as gallery originals) are never touched.
+     *
+     * Returns the removed `(originalIndex, item)` pairs.
+     */
+    suspend fun deleteRecentImages(
+        imageIds: Set<String>,
+        protectedFilePaths: Set<String> = emptySet()
+    ): List<Pair<Int, RecentImageItem>> = withContext(Dispatchers.IO) {
+        if (imageIds.isEmpty()) return@withContext emptyList()
+        mutex.withLock {
+            val current = readMetadataLocked()
+            val removedEntries = mutableListOf<Pair<Int, RecentImageItem>>()
+            val remaining = mutableListOf<RecentImageItem>()
+
+            current.forEachIndexed { index, item ->
+                if (item.id in imageIds) {
+                    removedEntries.add(index to item)
+                } else {
+                    remaining.add(item)
+                }
+            }
+
+            if (removedEntries.isEmpty()) return@withLock emptyList()
+
+            writeMetadataLocked(remaining)
+            _recentImages.value = remaining
+
+            val protectedCanonicalPaths = buildSet {
+                protectedFilePaths.forEach { path ->
+                    canonicalOrNull(path)?.let(::add)
+                }
+                remaining.forEach { item ->
+                    canonicalOrNull(item.filePath)?.let(::add)
+                }
+            }
+            val imagesDirCanonical = canonicalOrNull(imagesDir.path)
+
+            removedEntries.forEach { (_, removedItem) ->
+                val itemCanonical = canonicalOrNull(removedItem.filePath)
+                val isShared = itemCanonical != null && itemCanonical in protectedCanonicalPaths
+                if (!isShared && itemCanonical != null && imagesDirCanonical != null) {
+                    val file = File(removedItem.filePath)
+                    val parentCanonical = file.parentFile?.let { canonicalOrNull(it.path) }
+                    if (parentCanonical == imagesDirCanonical && file.exists()) {
+                        runCatching { file.delete() }
+                    }
+                }
+
+                val cacheKey = "recent_${removedItem.id}"
+                val safeKey = cacheKey.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+                val diskThumbPng = File(thumbnailsDir, "thumb_$safeKey.png")
+                if (diskThumbPng.exists()) {
+                    runCatching { diskThumbPng.delete() }
+                }
+                synchronized(thumbnailMemoryCache) {
+                    thumbnailMemoryCache.remove(cacheKey)
+                }
+            }
+
+            removedEntries
+        }
+    }
+
+    private fun canonicalOrNull(path: String): String? {
+        if (path.isBlank()) return null
+        return runCatching { File(path).canonicalPath }.getOrElse { File(path).absolutePath }
     }
 
     /**

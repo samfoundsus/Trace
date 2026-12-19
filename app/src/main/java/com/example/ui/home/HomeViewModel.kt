@@ -3,6 +3,7 @@ package com.example.ui.home
 import android.app.Application
 import android.net.Uri
 import android.os.StatFs
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.AndroidViewModel
@@ -13,6 +14,8 @@ import com.example.data.repository.RecentImagesRepository
 import com.example.domain.model.RecentImageItem
 import com.example.domain.model.SavedProject
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -20,13 +23,32 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 
-class HomeViewModel(application: Application) : AndroidViewModel(application) {
+@Immutable
+data class PendingRecentDeletion(
+    val id: Long,
+    val ids: Set<String>
+) {
+    val count: Int get() = ids.size
+}
 
-    private val recentRepository = RecentImagesRepository.getInstance(application)
-    private val projectRepository = ProjectRepository.getInstance(application)
+class HomeViewModel internal constructor(
+    application: Application,
+    private val recentRepository: RecentImagesRepository,
+    private val projectRepository: ProjectRepository,
+    private val undoDurationMs: Long = UNDO_SNACKBAR_DURATION_MS
+) : AndroidViewModel(application) {
+
+    constructor(application: Application) : this(
+        application = application,
+        recentRepository = RecentImagesRepository.getInstance(application),
+        projectRepository = ProjectRepository.getInstance(application),
+        undoDurationMs = UNDO_SNACKBAR_DURATION_MS
+    )
 
     val projects: StateFlow<List<SavedProject>> = projectRepository.projects.stateIn(
         scope = viewModelScope,
@@ -34,7 +56,19 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         initialValue = emptyList()
     )
 
-    val recentImages: StateFlow<List<RecentImageItem>> = recentRepository.recentImages.stateIn(
+    private val _pendingDeletion = MutableStateFlow<PendingRecentDeletion?>(null)
+    val pendingDeletion: StateFlow<PendingRecentDeletion?> = _pendingDeletion.asStateFlow()
+
+    val recentImages: StateFlow<List<RecentImageItem>> = combine(
+        recentRepository.recentImages,
+        _pendingDeletion
+    ) { items, pending ->
+        if (pending == null || pending.ids.isEmpty()) {
+            items
+        } else {
+            items.filterNot { it.id in pending.ids }
+        }
+    }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = emptyList()
@@ -43,6 +77,9 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     private val _isImporting = MutableStateFlow(false)
     val isImporting: StateFlow<Boolean> = _isImporting.asStateFlow()
 
+    private val _hasLoadedRecents = MutableStateFlow(false)
+    val hasLoadedRecents: StateFlow<Boolean> = _hasLoadedRecents.asStateFlow()
+
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
 
@@ -50,9 +87,14 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     private val _thumbnails = MutableStateFlow<Map<String, ImageBitmap>>(emptyMap())
     val thumbnails: StateFlow<Map<String, ImageBitmap>> = _thumbnails.asStateFlow()
 
+    private val deletionMutex = Mutex()
+    private var nextDeletionId = 1L
+    private var pendingCommitJob: Job? = null
+
     init {
         viewModelScope.launch {
             recentRepository.loadRecentImages()
+            _hasLoadedRecents.value = true
         }
         viewModelScope.launch {
             combine(
@@ -91,6 +133,83 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             recentRepository.touchRecentImage(imageId)
             onReadyToTrace(imageId)
+        }
+    }
+
+    /**
+     * Immediately hides the selected Recent images from the grid and opens an Undo window.
+     * Files and thumbnails are only deleted once the snackbar expires or is dismissed without Undo.
+     */
+    fun deleteRecentImages(selectedIds: Set<String>) {
+        if (selectedIds.isEmpty()) return
+        val existingPending = _pendingDeletion.value
+        val validIds = recentRepository.recentImages.value
+            .map { it.id }
+            .filterTo(LinkedHashSet()) { it in selectedIds && (existingPending == null || it !in existingPending.ids) }
+        if (validIds.isEmpty()) return
+
+        pendingCommitJob?.cancel()
+        pendingCommitJob = null
+
+        val deletionId = nextDeletionId++
+        _pendingDeletion.value = PendingRecentDeletion(
+            id = deletionId,
+            ids = validIds
+        )
+
+        if (existingPending != null) {
+            viewModelScope.launch {
+                commitDeletionBatch(existingPending)
+            }
+        }
+
+        pendingCommitJob = viewModelScope.launch {
+            delay(undoDurationMs)
+            val current = _pendingDeletion.value ?: return@launch
+            if (current.id != deletionId) return@launch
+            pendingCommitJob = null
+            commitDeletionBatch(current)
+            if (_pendingDeletion.value?.id == deletionId) {
+                _pendingDeletion.value = null
+            }
+        }
+    }
+
+    /**
+     * Restores the pending deleted Recent images back to their exact original positions.
+     */
+    fun undoPendingDeletion(pendingId: Long) {
+        val current = _pendingDeletion.value ?: return
+        if (current.id != pendingId) return
+        pendingCommitJob?.cancel()
+        pendingCommitJob = null
+        _pendingDeletion.value = null
+    }
+
+    /**
+     * Permanently deletes the pending Recent entries and their unshared private files/thumbnails.
+     * Any file still referenced by a saved project is kept.
+     */
+    fun commitPendingDeletion(pendingId: Long) {
+        val current = _pendingDeletion.value ?: return
+        if (current.id != pendingId) return
+        pendingCommitJob?.cancel()
+        pendingCommitJob = null
+        viewModelScope.launch {
+            commitDeletionBatch(current)
+            if (_pendingDeletion.value?.id == pendingId) {
+                _pendingDeletion.value = null
+            }
+        }
+    }
+
+    private suspend fun commitDeletionBatch(batch: PendingRecentDeletion) {
+        deletionMutex.withLock {
+            val protectedPaths = projectRepository.getAllProjectImagePaths()
+            recentRepository.deleteRecentImages(
+                imageIds = batch.ids,
+                protectedFilePaths = protectedPaths
+            )
         }
     }
 
@@ -203,5 +322,9 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         super.onCleared()
         imageBitmapCache.clear()
+    }
+
+    companion object {
+        const val UNDO_SNACKBAR_DURATION_MS = 5_000L
     }
 }
