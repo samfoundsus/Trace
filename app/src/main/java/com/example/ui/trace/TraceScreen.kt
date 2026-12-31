@@ -140,11 +140,15 @@ import com.example.data.timelapse.TimeLapseSessionManager
 import com.example.domain.model.ActiveSheet
 import com.example.domain.usecase.PinnedModeLogic
 import com.example.domain.usecase.TimeLapseFrameScheduler
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import com.example.ui.theme.AnimatedMaterialDialog
 import com.example.ui.theme.AnimatedSnackbarContainer
 import com.example.ui.theme.TraceMotion
 import com.example.ui.theme.pressScale
 import com.example.ui.theme.rememberAnimationsEnabled
+import com.example.ui.theme.rememberExpressiveMorphed
+import com.example.ui.theme.rememberMorphingCornerRadius
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlinx.coroutines.launch
@@ -581,10 +585,16 @@ fun TraceScreen(
                 .statusBarsPadding()
                 .padding(start = 72.dp, end = 72.dp, top = 16.dp)
         ) {
+            val hintCorner = rememberMorphingCornerRadius(
+                selected = false,
+                pressed = rememberExpressiveMorphed(hintInteraction),
+                defaultRadius = 20.dp,
+                pressedRadius = 10.dp
+            )
             Surface(
                 onClick = { viewModel.onFirstTouch() },
                 interactionSource = hintInteraction,
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(hintCorner),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
                 contentColor = MaterialTheme.colorScheme.onSurface,
                 tonalElevation = 0.dp,
@@ -625,13 +635,19 @@ fun TraceScreen(
                         animationSpec = tween(pillDuration, easing = TraceMotion.EmphasizedAccelerateEasing)
                     )
             ) {
+                val lockedPillCorner = rememberMorphingCornerRadius(
+                    selected = false,
+                    pressed = rememberExpressiveMorphed(lockedPillInteraction),
+                    defaultRadius = 24.dp,
+                    pressedRadius = 10.dp
+                )
                 Surface(
                     onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         viewModel.setLocked(false)
                     },
                     interactionSource = lockedPillInteraction,
-                    shape = CircleShape,
+                    shape = RoundedCornerShape(lockedPillCorner),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.90f),
                     contentColor = MaterialTheme.colorScheme.onSurface,
                     tonalElevation = 0.dp,
@@ -742,13 +758,19 @@ fun TraceScreen(
                 ),
             modifier = Modifier.align(Alignment.Center)
         ) {
+            val countdownCorner = rememberMorphingCornerRadius(
+                selected = false,
+                pressed = rememberExpressiveMorphed(countdownInteraction),
+                defaultRadius = 60.dp,
+                pressedRadius = 28.dp
+            )
             Surface(
                 onClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     viewModel.cancelTimeLapseCountdown()
                 },
                 interactionSource = countdownInteraction,
-                shape = CircleShape,
+                shape = RoundedCornerShape(countdownCorner),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.90f),
                 contentColor = MaterialTheme.colorScheme.onSurface,
                 tonalElevation = 0.dp,
@@ -813,10 +835,16 @@ fun TraceScreen(
                 .statusBarsPadding()
                 .padding(16.dp)
         ) {
+            val backCorner = rememberMorphingCornerRadius(
+                selected = false,
+                pressed = rememberExpressiveMorphed(backBtnInteraction),
+                defaultRadius = 24.dp,
+                pressedRadius = 12.dp
+            )
             FilledTonalIconButton(
                 onClick = handleNavigateBack,
                 interactionSource = backBtnInteraction,
-                shape = CircleShape,
+                shape = RoundedCornerShape(backCorner),
                 colors = IconButtonDefaults.filledTonalIconButtonColors(
                     containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),
                     contentColor = MaterialTheme.colorScheme.onSurface
@@ -851,6 +879,12 @@ fun TraceScreen(
                 .statusBarsPadding()
                 .padding(16.dp)
         ) {
+            val hideCorner = rememberMorphingCornerRadius(
+                selected = false,
+                pressed = rememberExpressiveMorphed(hideControlsInteraction),
+                defaultRadius = 24.dp,
+                pressedRadius = 12.dp
+            )
             FilledTonalIconButton(
                 onClick = {
                     viewModel.onFirstTouch()
@@ -858,7 +892,7 @@ fun TraceScreen(
                     viewModel.toggleControlsHidden()
                 },
                 interactionSource = hideControlsInteraction,
-                shape = CircleShape,
+                shape = RoundedCornerShape(hideCorner),
                 colors = IconButtonDefaults.filledTonalIconButtonColors(
                     containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),
                     contentColor = MaterialTheme.colorScheme.onSurface
@@ -1077,9 +1111,22 @@ fun TraceScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End
                 ) {
+                    val cancelCorner = rememberMorphingCornerRadius(
+                        selected = false,
+                        pressed = rememberExpressiveMorphed(cancelBtnInteraction),
+                        defaultRadius = 24.dp,
+                        pressedRadius = 10.dp
+                    )
+                    val saveCorner = rememberMorphingCornerRadius(
+                        selected = false,
+                        pressed = rememberExpressiveMorphed(saveBtnInteraction),
+                        defaultRadius = 24.dp,
+                        pressedRadius = 10.dp
+                    )
                     TextButton(
                         onClick = viewModel::dismissSaveDialog,
                         interactionSource = cancelBtnInteraction,
+                        shape = RoundedCornerShape(cancelCorner),
                         modifier = Modifier
                             .pressScale(cancelBtnInteraction)
                             .testTag("save_project_cancel_button")
@@ -1091,6 +1138,7 @@ fun TraceScreen(
                             viewModel.confirmSaveProject(nameInput)
                         },
                         interactionSource = saveBtnInteraction,
+                        shape = RoundedCornerShape(saveCorner),
                         modifier = Modifier
                             .pressScale(saveBtnInteraction)
                             .testTag("save_project_confirm_button")
@@ -1188,12 +1236,18 @@ private fun TimeLapseRecordingPill(
                 modifier = Modifier.testTag("recording_elapsed_text")
             )
 
+            val stopCorner = rememberMorphingCornerRadius(
+                selected = false,
+                pressed = rememberExpressiveMorphed(stopBtnInteraction),
+                defaultRadius = 24.dp,
+                pressedRadius = 10.dp
+            )
             Surface(
                 onClick = onStopClick,
                 interactionSource = stopBtnInteraction,
-                shape = CircleShape,
+                shape = RoundedCornerShape(stopCorner),
                 color = MaterialTheme.colorScheme.errorContainer,
-                contentColor = Color.White,
+                contentColor = MaterialTheme.colorScheme.onErrorContainer,
                 tonalElevation = 0.dp,
                 shadowElevation = 0.dp,
                 modifier = Modifier
@@ -1205,7 +1259,7 @@ private fun TimeLapseRecordingPill(
                     Icon(
                         imageVector = RoundedStopIcon,
                         contentDescription = stringResource(R.string.cd_stop_timelapse),
-                        tint = Color.White,
+                        tint = MaterialTheme.colorScheme.onErrorContainer,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -1300,7 +1354,7 @@ private fun FloatingTraceToolbar(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ToolbarPillButton(
     label: String,
@@ -1311,24 +1365,32 @@ private fun ToolbarPillButton(
 ) {
     val animationsEnabled = rememberAnimationsEnabled()
     val interactionSource = remember { MutableInteractionSource() }
+    val isMorphed = rememberExpressiveMorphed(interactionSource)
     val fillDuration = TraceMotion.duration(TraceMotion.DURATION_QUICK, animationsEnabled)
+    val cornerRadius = rememberMorphingCornerRadius(
+        selected = isActive,
+        pressed = isMorphed,
+        defaultRadius = 24.dp,
+        selectedRadius = 18.dp,
+        pressedRadius = 10.dp
+    )
 
     val containerColor by animateColorAsState(
         targetValue = if (isActive) {
-            MaterialTheme.colorScheme.secondaryContainer
+            MaterialTheme.colorScheme.primaryContainer
         } else {
             Color.Transparent
         },
-        animationSpec = tween(durationMillis = fillDuration, easing = TraceMotion.StandardEasing),
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
         label = "toolbar_pill_container_color"
     )
     val contentColor by animateColorAsState(
         targetValue = if (isActive) {
-            MaterialTheme.colorScheme.onSecondaryContainer
+            MaterialTheme.colorScheme.onPrimaryContainer
         } else {
             MaterialTheme.colorScheme.onSurface
         },
-        animationSpec = tween(durationMillis = fillDuration, easing = TraceMotion.StandardEasing),
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
         label = "toolbar_pill_content_color"
     )
 
@@ -1336,7 +1398,7 @@ private fun ToolbarPillButton(
         positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
         tooltip = {
             PlainTooltip(shape = RoundedCornerShape(12.dp)) {
-                Text(text = label, style = MaterialTheme.typography.labelSmall)
+                Text(text = label, style = MaterialTheme.typography.bodySmall)
             }
         },
         state = rememberTooltipState()
@@ -1344,7 +1406,7 @@ private fun ToolbarPillButton(
         Surface(
             onClick = onClick,
             interactionSource = interactionSource,
-            shape = CircleShape,
+            shape = RoundedCornerShape(cornerRadius),
             color = containerColor,
             contentColor = contentColor,
             tonalElevation = 0.dp,
@@ -1375,7 +1437,7 @@ private fun ToolbarPillButton(
                 }
                 Text(
                     text = label,
-                    style = MaterialTheme.typography.labelMedium
+                    style = MaterialTheme.typography.labelLarge
                 )
             }
         }

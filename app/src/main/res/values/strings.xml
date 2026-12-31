@@ -137,6 +137,11 @@
     <!-- Settings Screen -->
     <string name="settings_title">Settings</string>
     <string name="settings_section_appearance">Appearance</string>
+    <string name="settings_contrast">Contrast</string>
+    <string name="settings_contrast_supporting">Adjust text, outline, and surface separation</string>
+    <string name="settings_contrast_default">Default</string>
+    <string name="settings_contrast_medium">Medium</string>
+    <string name="settings_contrast_high">High</string>
     <string name="settings_theme">Theme</string>
     <string name="settings_theme_system">System</string>
     <string name="settings_theme_light">Light</string>
@@ -167,6 +172,18 @@
     <string name="settings_delete_all_projects">Delete all projects</string>
     <string name="settings_delete_all_projects_supporting">Permanently remove all saved trace projects</string>
 
+    <string name="settings_section_updates">Updates</string>
+    <string name="settings_check_for_updates">Check for updates</string>
+    <string name="settings_check_for_updates_supporting">Look for newer releases on GitHub</string>
+    <string name="settings_check_automatically">Check automatically</string>
+    <string name="settings_check_automatically_supporting">Check once a day when opening the app</string>
+    <string name="updates_checking">Checking for updates</string>
+    <string name="updates_up_to_date">You\'re up to date</string>
+    <string name="updates_available_format">Version %1$s is available</string>
+    <string name="updates_unavailable">Unable to check right now</string>
+    <string name="update_action">Update</string>
+    <string name="update_available_snackbar">Update available</string>
+
     <string name="settings_section_about">About</string>
     <string name="settings_about_description">Camera overlay and AR drawing assistant for tracing onto paper</string>
     <string name="settings_about_version">Version</string>
@@ -174,6 +191,9 @@
     <string name="settings_about_commit">Commit</string>
     <string name="settings_app_version">App version</string>
     <string name="settings_app_version_format">%1$s (%2$d)</string>
+    <string name="settings_font_license_title">Open font license</string>
+    <string name="settings_font_license_supporting">Google Sans Flex and Roboto Flex</string>
+    <string name="settings_font_license_body">Google Sans Flex and Roboto Flex are downloaded at runtime via Google Play Services and licensed under the SIL Open Font License, Version 1.1.\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of the Font Software, to use, study, copy, merge, embed, modify, redistribute, and sell modified and unmodified copies of the Font Software, subject to the conditions of the SIL Open Font License 1.1.</string>
 
     <!-- Settings Confirmation Dialogs -->
     <string name="dialog_clear_recent_title">Clear recent images?</string>

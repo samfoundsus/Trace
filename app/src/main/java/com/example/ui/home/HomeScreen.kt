@@ -47,17 +47,21 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeTopAppBar
@@ -118,10 +122,16 @@ import com.example.ui.theme.AnimatedSnackbarContainer
 import com.example.ui.theme.TraceMotion
 import com.example.ui.theme.pressScale
 import com.example.ui.theme.rememberAnimationsEnabled
+import com.example.ui.theme.rememberExpressiveMorphed
+import com.example.ui.theme.rememberMorphingCornerRadius
 import com.example.ui.theme.tapPressScale
 import kotlinx.coroutines.delay
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
+@OptIn(
+    ExperimentalMaterial3Api::class,
+    ExperimentalSharedTransitionApi::class,
+    ExperimentalMaterial3ExpressiveApi::class
+)
 @Composable
 fun HomeScreen(
     viewModel: HomeViewModel,
@@ -336,11 +346,18 @@ fun HomeScreen(
                 if (selectionActive) {
                     TopAppBar(
                         navigationIcon = {
+                            val closeCorner = rememberMorphingCornerRadius(
+                                selected = false,
+                                pressed = rememberExpressiveMorphed(closeBtnInteraction),
+                                defaultRadius = 24.dp,
+                                pressedRadius = 12.dp
+                            )
                             IconButton(
                                 onClick = { selectedRecentIds = emptySet() },
                                 interactionSource = closeBtnInteraction,
                                 modifier = Modifier
                                     .size(48.dp)
+                                    .clip(RoundedCornerShape(closeCorner))
                                     .pressScale(closeBtnInteraction)
                                     .testTag("home_selection_close_button")
                             ) {
@@ -364,6 +381,18 @@ fun HomeScreen(
                             )
                         },
                         actions = {
+                            val selectAllCorner = rememberMorphingCornerRadius(
+                                selected = false,
+                                pressed = rememberExpressiveMorphed(selectAllBtnInteraction),
+                                defaultRadius = 24.dp,
+                                pressedRadius = 12.dp
+                            )
+                            val deleteCorner = rememberMorphingCornerRadius(
+                                selected = false,
+                                pressed = rememberExpressiveMorphed(deleteBtnInteraction),
+                                defaultRadius = 24.dp,
+                                pressedRadius = 12.dp
+                            )
                             IconButton(
                                 onClick = {
                                     selectedRecentIds = recentImages.mapTo(LinkedHashSet()) { it.id }
@@ -371,6 +400,7 @@ fun HomeScreen(
                                 interactionSource = selectAllBtnInteraction,
                                 modifier = Modifier
                                     .size(48.dp)
+                                    .clip(RoundedCornerShape(selectAllCorner))
                                     .pressScale(selectAllBtnInteraction)
                                     .testTag("home_select_all_button")
                             ) {
@@ -389,6 +419,7 @@ fun HomeScreen(
                                 interactionSource = deleteBtnInteraction,
                                 modifier = Modifier
                                     .size(48.dp)
+                                    .clip(RoundedCornerShape(deleteCorner))
                                     .pressScale(deleteBtnInteraction)
                                     .testTag("home_delete_selected_button")
                             ) {
@@ -424,11 +455,18 @@ fun HomeScreen(
                             )
                         },
                         actions = {
+                            val settingsCorner = rememberMorphingCornerRadius(
+                                selected = false,
+                                pressed = rememberExpressiveMorphed(settingsBtnInteraction),
+                                defaultRadius = 24.dp,
+                                pressedRadius = 12.dp
+                            )
                             IconButton(
                                 onClick = onOpenSettings,
                                 interactionSource = settingsBtnInteraction,
                                 modifier = Modifier
                                     .size(48.dp)
+                                    .clip(RoundedCornerShape(settingsCorner))
                                     .pressScale(settingsBtnInteraction)
                                     .testTag("home_settings_button")
                             ) {
@@ -449,6 +487,7 @@ fun HomeScreen(
                 }
             }
         },
+        floatingActionButtonPosition = androidx.compose.material3.FabPosition.Center,
         floatingActionButton = {
             AnimatedVisibility(
                 visible = !isSelectionMode,
@@ -477,29 +516,41 @@ fun HomeScreen(
                     )
                 )
             ) {
-                ExtendedFloatingActionButton(
+                val isFabMorphed = rememberExpressiveMorphed(fabInteraction)
+                val ctaCorner = rememberMorphingCornerRadius(
+                    selected = false,
+                    pressed = isFabMorphed,
+                    defaultRadius = 24.dp,
+                    pressedRadius = 10.dp
+                )
+                Button(
                     onClick = launchPicker,
                     interactionSource = fabInteraction,
-                    shape = CircleShape,
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    icon = {
-                        Icon(
-                            imageVector = Icons.Default.Add,
-                            contentDescription = null
-                        )
-                    },
-                    text = {
-                        Text(
-                            text = stringResource(R.string.home_choose_image),
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                    },
+                    shape = RoundedCornerShape(ctaCorner),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ),
                     modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 480.dp)
+                        .padding(horizontal = 16.dp)
+                        .height(48.dp)
                         .then(fabSharedModifier)
                         .pressScale(fabInteraction)
                         .testTag("choose_image_button")
-                )
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.size(8.dp))
+                    Text(
+                        text = stringResource(R.string.home_choose_image),
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
             }
         }
     ) { innerPadding ->
@@ -527,16 +578,33 @@ fun HomeScreen(
                 label = "home_content_crossfade"
             ) { showGrid ->
                 if (!showGrid) {
-                    Box(
+                    Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 16.dp, vertical = 64.dp)
+                            .padding(horizontal = 24.dp)
+                            .padding(bottom = 96.dp)
                             .testTag("home_empty_state"),
-                        contentAlignment = Alignment.Center
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
+                        Surface(
+                            shape = RoundedCornerShape(24.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(64.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Image,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(16.dp))
                         Text(
                             text = stringResource(R.string.home_empty_state),
-                            style = MaterialTheme.typography.bodyLarge,
+                            style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
@@ -551,7 +619,7 @@ fun HomeScreen(
                             start = 16.dp,
                             end = 16.dp,
                             top = 0.dp,
-                            bottom = 104.dp
+                            bottom = 96.dp
                         ),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -564,7 +632,7 @@ fun HomeScreen(
                             ) {
                                 Text(
                                     text = stringResource(R.string.home_projects_section),
-                                    style = MaterialTheme.typography.labelLarge,
+                                    style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier
                                         .animateItem(
@@ -674,7 +742,7 @@ fun HomeScreen(
                             ) {
                                 Text(
                                     text = stringResource(R.string.home_recent_section),
-                                    style = MaterialTheme.typography.labelLarge,
+                                    style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier
                                         .animateItem(
@@ -833,9 +901,22 @@ fun HomeScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End
                     ) {
+                        val cancelCorner = rememberMorphingCornerRadius(
+                            selected = false,
+                            pressed = rememberExpressiveMorphed(cancelInteraction),
+                            defaultRadius = 24.dp,
+                            pressedRadius = 10.dp
+                        )
+                        val saveCorner = rememberMorphingCornerRadius(
+                            selected = false,
+                            pressed = rememberExpressiveMorphed(saveInteraction),
+                            defaultRadius = 24.dp,
+                            pressedRadius = 10.dp
+                        )
                         TextButton(
                             onClick = { projectToRename = null },
                             interactionSource = cancelInteraction,
+                            shape = RoundedCornerShape(cancelCorner),
                             modifier = Modifier.pressScale(cancelInteraction)
                         ) {
                             Text(text = stringResource(R.string.dialog_cancel))
@@ -849,6 +930,7 @@ fun HomeScreen(
                                 projectToRename = null
                             },
                             interactionSource = saveInteraction,
+                            shape = RoundedCornerShape(saveCorner),
                             modifier = Modifier
                                 .pressScale(saveInteraction)
                                 .testTag("rename_project_confirm_button")
@@ -896,9 +978,22 @@ fun HomeScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End
                     ) {
+                        val cancelCorner = rememberMorphingCornerRadius(
+                            selected = false,
+                            pressed = rememberExpressiveMorphed(cancelInteraction),
+                            defaultRadius = 24.dp,
+                            pressedRadius = 10.dp
+                        )
+                        val deleteCorner = rememberMorphingCornerRadius(
+                            selected = false,
+                            pressed = rememberExpressiveMorphed(deleteInteraction),
+                            defaultRadius = 24.dp,
+                            pressedRadius = 10.dp
+                        )
                         TextButton(
                             onClick = { projectToDelete = null },
                             interactionSource = cancelInteraction,
+                            shape = RoundedCornerShape(cancelCorner),
                             modifier = Modifier.pressScale(cancelInteraction)
                         ) {
                             Text(text = stringResource(R.string.dialog_cancel))
@@ -909,6 +1004,7 @@ fun HomeScreen(
                                 projectToDelete = null
                             },
                             interactionSource = deleteInteraction,
+                            shape = RoundedCornerShape(deleteCorner),
                             modifier = Modifier
                                 .pressScale(deleteInteraction)
                                 .testTag("delete_project_confirm_button")
@@ -983,7 +1079,13 @@ private fun ProjectThumbnailCard(
     var tapOffsetPx by remember { mutableStateOf(Offset.Zero) }
     var cardSize by remember { mutableStateOf(IntSize.Zero) }
     val interactionSource = remember { MutableInteractionSource() }
-    val cardShape = RoundedCornerShape(20.dp)
+    val cardCorner = rememberMorphingCornerRadius(
+        selected = false,
+        pressed = rememberExpressiveMorphed(interactionSource),
+        defaultRadius = 20.dp,
+        pressedRadius = 12.dp
+    )
+    val cardShape = RoundedCornerShape(cardCorner)
 
     Box(
         modifier = modifier
@@ -1024,13 +1126,19 @@ private fun ProjectThumbnailCard(
                     ),
                 contentAlignment = Alignment.Center
             ) {
-                if (thumbnail != null) {
-                    Image(
-                        bitmap = thumbnail,
-                        contentDescription = stringResource(R.string.cd_project_image),
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
+                Crossfade(
+                    targetState = thumbnail,
+                    animationSpec = tween(durationMillis = TraceMotion.DURATION_QUICK),
+                    label = "project_thumb_crossfade"
+                ) { bitmap ->
+                    if (bitmap != null) {
+                        Image(
+                            bitmap = bitmap,
+                            contentDescription = stringResource(R.string.cd_project_image),
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 }
             }
 
@@ -1064,6 +1172,13 @@ private fun ProjectThumbnailCard(
             shape = RoundedCornerShape(16.dp),
             containerColor = MaterialTheme.colorScheme.surfaceContainer
         ) {
+            val renameInteraction = remember { MutableInteractionSource() }
+            val renameCorner = rememberMorphingCornerRadius(
+                selected = false,
+                pressed = rememberExpressiveMorphed(renameInteraction),
+                defaultRadius = 8.dp,
+                pressedRadius = 20.dp
+            )
             DropdownMenuItem(
                 text = {
                     Text(
@@ -1071,13 +1186,23 @@ private fun ProjectThumbnailCard(
                         style = MaterialTheme.typography.bodyLarge
                     )
                 },
+                interactionSource = renameInteraction,
                 onClick = {
                     contextMenuExpanded = false
                     onRename()
                 },
                 modifier = Modifier
-                    .tapPressScale()
+                    .padding(horizontal = 4.dp)
+                    .clip(RoundedCornerShape(renameCorner))
+                    .pressScale(renameInteraction)
                     .testTag("project_menu_rename_${project.id}")
+            )
+            val duplicateInteraction = remember { MutableInteractionSource() }
+            val duplicateCorner = rememberMorphingCornerRadius(
+                selected = false,
+                pressed = rememberExpressiveMorphed(duplicateInteraction),
+                defaultRadius = 8.dp,
+                pressedRadius = 20.dp
             )
             DropdownMenuItem(
                 text = {
@@ -1086,13 +1211,23 @@ private fun ProjectThumbnailCard(
                         style = MaterialTheme.typography.bodyLarge
                     )
                 },
+                interactionSource = duplicateInteraction,
                 onClick = {
                     contextMenuExpanded = false
                     onDuplicate()
                 },
                 modifier = Modifier
-                    .tapPressScale()
+                    .padding(horizontal = 4.dp)
+                    .clip(RoundedCornerShape(duplicateCorner))
+                    .pressScale(duplicateInteraction)
                     .testTag("project_menu_duplicate_${project.id}")
+            )
+            val deleteInteraction = remember { MutableInteractionSource() }
+            val deleteCorner = rememberMorphingCornerRadius(
+                selected = false,
+                pressed = rememberExpressiveMorphed(deleteInteraction),
+                defaultRadius = 8.dp,
+                pressedRadius = 20.dp
             )
             DropdownMenuItem(
                 text = {
@@ -1102,12 +1237,15 @@ private fun ProjectThumbnailCard(
                         color = MaterialTheme.colorScheme.error
                     )
                 },
+                interactionSource = deleteInteraction,
                 onClick = {
                     contextMenuExpanded = false
                     onDelete()
                 },
                 modifier = Modifier
-                    .tapPressScale()
+                    .padding(horizontal = 4.dp)
+                    .clip(RoundedCornerShape(deleteCorner))
+                    .pressScale(deleteInteraction)
                     .testTag("project_menu_delete_${project.id}")
             )
         }
@@ -1127,7 +1265,14 @@ private fun RecentThumbnailCard(
 ) {
     val animationsEnabled = rememberAnimationsEnabled()
     val interactionSource = remember { MutableInteractionSource() }
-    val cardShape = RoundedCornerShape(20.dp)
+    val cardCorner = rememberMorphingCornerRadius(
+        selected = isSelected,
+        pressed = rememberExpressiveMorphed(interactionSource),
+        defaultRadius = 20.dp,
+        selectedRadius = 20.dp,
+        pressedRadius = 12.dp
+    )
+    val cardShape = RoundedCornerShape(cardCorner)
 
     val selectionScale by animateFloatAsState(
         targetValue = if (isSelected) 0.92f else 1f,
@@ -1193,13 +1338,19 @@ private fun RecentThumbnailCard(
                         onLongClick = onLongClick
                     )
             ) {
-                if (thumbnail != null) {
-                    Image(
-                        bitmap = thumbnail,
-                        contentDescription = stringResource(R.string.cd_recent_image),
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
+                Crossfade(
+                    targetState = thumbnail,
+                    animationSpec = tween(durationMillis = TraceMotion.DURATION_QUICK),
+                    label = "recent_thumb_crossfade"
+                ) { bitmap ->
+                    if (bitmap != null) {
+                        Image(
+                            bitmap = bitmap,
+                            contentDescription = stringResource(R.string.cd_recent_image),
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 }
             }
 
@@ -1221,8 +1372,12 @@ private fun RecentThumbnailCard(
                             } else {
                                 Modifier
                                     .clip(CircleShape)
-                                    .background(Color.Black.copy(alpha = 0.25f))
-                                    .border(width = 2.dp, color = Color.White, shape = CircleShape)
+                                    .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.28f))
+                                    .border(
+                                        width = 2.dp,
+                                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                        shape = CircleShape
+                                    )
                             }
                         )
                         .semantics {
@@ -1234,7 +1389,7 @@ private fun RecentThumbnailCard(
                         Icon(
                             imageVector = Icons.Default.Check,
                             contentDescription = null,
-                            tint = Color.White,
+                            tint = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.size(16.dp)
                         )
                     }

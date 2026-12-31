@@ -24,8 +24,8 @@ import com.example.domain.usecase.OutlineProcessor
 import com.example.domain.usecase.PinnedModeLogic
 import com.example.domain.usecase.TimeLapseFrameScheduler
 import com.example.ui.home.HomeViewModel
-import com.example.ui.theme.FixedGoogleDarkColorScheme
-import com.example.ui.theme.FixedGoogleLightColorScheme
+import com.example.ui.theme.FixedNeutralDarkColorScheme
+import com.example.ui.theme.FixedNeutralLightColorScheme
 import com.example.ui.theme.isDynamicColorSupported
 import com.example.ui.theme.resolveTraceColorScheme
 import com.example.ui.trace.TraceViewModel
@@ -243,18 +243,18 @@ class ExampleRobolectricTest {
             darkTheme = true,
             dynamicColor = true
         )
-        assertEquals(FixedGoogleDarkColorScheme.primary, darkScheme.primary)
-        assertEquals(FixedGoogleDarkColorScheme.surface, darkScheme.surface)
-        assertEquals(FixedGoogleDarkColorScheme.surfaceContainer, darkScheme.surfaceContainer)
+        assertEquals(FixedNeutralDarkColorScheme.primary, darkScheme.primary)
+        assertEquals(FixedNeutralDarkColorScheme.surface, darkScheme.surface)
+        assertEquals(FixedNeutralDarkColorScheme.surfaceContainer, darkScheme.surfaceContainer)
 
         val lightScheme = resolveTraceColorScheme(
             context = context,
             darkTheme = false,
             dynamicColor = true
         )
-        assertEquals(FixedGoogleLightColorScheme.primary, lightScheme.primary)
-        assertEquals(FixedGoogleLightColorScheme.surface, lightScheme.surface)
-        assertEquals(FixedGoogleLightColorScheme.surfaceContainer, lightScheme.surfaceContainer)
+        assertEquals(FixedNeutralLightColorScheme.primary, lightScheme.primary)
+        assertEquals(FixedNeutralLightColorScheme.surface, lightScheme.surface)
+        assertEquals(FixedNeutralLightColorScheme.surfaceContainer, lightScheme.surfaceContainer)
 
         val icon = context.getDrawable(R.mipmap.ic_launcher)
         assertTrue(icon is AdaptiveIconDrawable)
@@ -278,8 +278,8 @@ class ExampleRobolectricTest {
             darkTheme = true,
             dynamicColor = false
         )
-        assertEquals(FixedGoogleDarkColorScheme.primary, fixedDarkWhenDisabled.primary)
-        assertEquals(FixedGoogleDarkColorScheme.secondaryContainer, fixedDarkWhenDisabled.secondaryContainer)
+        assertEquals(FixedNeutralDarkColorScheme.primary, fixedDarkWhenDisabled.primary)
+        assertEquals(FixedNeutralDarkColorScheme.secondaryContainer, fixedDarkWhenDisabled.secondaryContainer)
 
         val icon = context.getDrawable(R.mipmap.ic_launcher) as AdaptiveIconDrawable
         assertNotNull(icon.monochrome)
@@ -504,12 +504,9 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `buildConfig version fields match version properties single source of truth`() {
-        assertEquals("1.1.0", BuildConfig.BASE_VERSION_NAME)
-        assertTrue(BuildConfig.VERSION_NAME.startsWith("1.1.0"))
-        assertTrue(BuildConfig.BUILD_NUMBER >= 1)
-        assertEquals(BuildConfig.BUILD_NUMBER + 100, BuildConfig.VERSION_CODE)
-        assertTrue(BuildConfig.GIT_COMMIT.isNotBlank())
+    fun `buildConfig version fields expose property-based defaults`() {
+        assertTrue(BuildConfig.VERSION_NAME.isNotBlank())
+        assertTrue(BuildConfig.VERSION_CODE >= 1)
     }
 
     @Test

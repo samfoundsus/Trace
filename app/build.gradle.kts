@@ -1,5 +1,4 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
-import java.util.Properties
 
 plugins {
   alias(libs.plugins.android.application)
@@ -9,50 +8,27 @@ plugins {
   alias(libs.plugins.google.services)
 }
 
-// Read version numbers from root version.properties (single source of truth).
-// VERSION_CODE_OFFSET is added to buildNumber so versionCode strictly increases.
-// If the CI workflow is ever recreated and run numbers reset, raise VERSION_CODE_OFFSET in version.properties.
-val versionPropsFile = rootProject.file("version.properties")
-val versionProps = Properties().apply {
-  if (versionPropsFile.exists()) {
-    versionPropsFile.inputStream().use { load(it) }
-  } else {
-    throw GradleException("Missing version.properties at project root: ${versionPropsFile.absolutePath}")
-  }
-}
+fun readPropOrEnv(name: String): String? =
+  (project.findProperty(name)?.toString() ?: System.getenv(name))?.trim()?.takeIf { it.isNotEmpty() }
 
-val versionMajor: Int = versionProps.getProperty("VERSION_MAJOR")?.trim()?.toIntOrNull()
-  ?: throw GradleException("Invalid or missing VERSION_MAJOR in version.properties")
-val versionMinor: Int = versionProps.getProperty("VERSION_MINOR")?.trim()?.toIntOrNull()
-  ?: throw GradleException("Invalid or missing VERSION_MINOR in version.properties")
-val versionPatch: Int = versionProps.getProperty("VERSION_PATCH")?.trim()?.toIntOrNull()
-  ?: throw GradleException("Invalid or missing VERSION_PATCH in version.properties")
-val versionCodeOffset: Int = versionProps.getProperty("VERSION_CODE_OFFSET")?.trim()?.toIntOrNull()
-  ?: throw GradleException("Invalid or missing VERSION_CODE_OFFSET in version.properties")
+val resolvedVersionName: String = readPropOrEnv("appVersionName") ?: "0.1.0"
+val resolvedVersionCode: Int = readPropOrEnv("appVersionCode")?.toIntOrNull() ?: 1
+val resolvedGithubRepo: String = readPropOrEnv("githubRepo") ?: ""
 
-val baseVersionName = "$versionMajor.$versionMinor.$versionPatch"
-
-val ciBuildNumber: Int? =
-  project.findProperty("buildNumber")?.toString()?.trim()?.toIntOrNull()
-    ?: System.getenv("GITHUB_RUN_NUMBER")?.trim()?.toIntOrNull()
-
-val resolvedBuildNumber: Int = ciBuildNumber ?: 1
-val resolvedVersionCode: Int = resolvedBuildNumber + versionCodeOffset
-val resolvedVersionName: String =
-  if (ciBuildNumber != null) {
-    "$baseVersionName (build $resolvedBuildNumber)"
-  } else {
-    baseVersionName
-  }
-
-val resolvedGitCommit: String =
-  project.findProperty("gitCommit")?.toString()?.trim()?.takeIf { it.isNotEmpty() }
-    ?: System.getenv("GITHUB_SHA")?.trim()?.takeIf { it.isNotEmpty() }?.take(7)
-    ?: "local"
+val releaseKeystorePath: String? = readPropOrEnv("KEYSTORE_PATH")
+val releaseKeystorePassword: String? = readPropOrEnv("KEYSTORE_PASSWORD")
+val releaseKeyAlias: String? = readPropOrEnv("KEY_ALIAS")
+val releaseKeyPassword: String? = readPropOrEnv("KEY_PASSWORD")
+val hasReleaseSigning: Boolean =
+  releaseKeystorePath != null &&
+    releaseKeystorePassword != null &&
+    releaseKeyAlias != null &&
+    releaseKeyPassword != null &&
+    file(releaseKeystorePath).exists()
 
 android {
   namespace = "com.example"
-  compileSdk { version = release(36) { minorApiLevel = 1 } }
+  compileSdk { version = release(37) { minorApiLevel = 0 } }
 
   defaultConfig {
     applicationId = "com.aistudio.trace.vxkpqm"
@@ -61,9 +37,8 @@ android {
     versionCode = resolvedVersionCode
     versionName = resolvedVersionName
 
-    buildConfigField("String", "BASE_VERSION_NAME", "\"$baseVersionName\"")
-    buildConfigField("int", "BUILD_NUMBER", "$resolvedBuildNumber")
-    buildConfigField("String", "GIT_COMMIT", "\"$resolvedGitCommit\"")
+    val escapedGithubRepo = resolvedGithubRepo.replace("\\", "\\\\").replace("\"", "\\\"")
+    buildConfigField("String", "GITHUB_REPO", "\"$escapedGithubRepo\"")
 
     ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
 
@@ -77,6 +52,14 @@ android {
       keyAlias = "androiddebugkey"
       keyPassword = "android"
     }
+    if (hasReleaseSigning) {
+      create("release") {
+        storeFile = file(releaseKeystorePath!!)
+        storePassword = releaseKeystorePassword
+        keyAlias = releaseKeyAlias
+        keyPassword = releaseKeyPassword
+      }
+    }
   }
 
   buildTypes {
@@ -85,7 +68,12 @@ android {
       isMinifyEnabled = true
       isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-      signingConfig = signingConfigs.getByName("debug")
+      signingConfig =
+        if (hasReleaseSigning) {
+          signingConfigs.getByName("release")
+        } else {
+          signingConfigs.getByName("debug")
+        }
     }
     debug {
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
@@ -146,6 +134,7 @@ dependencies {
   implementation(libs.androidx.compose.material3)
   implementation(libs.androidx.compose.ui)
   implementation(libs.androidx.compose.ui.graphics)
+  implementation(libs.androidx.compose.ui.text.google.fonts)
   implementation(libs.androidx.compose.ui.tooling.preview)
   implementation(libs.androidx.core.ktx)
   implementation(libs.androidx.core.splashscreen)

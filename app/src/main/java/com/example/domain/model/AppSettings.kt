@@ -8,6 +8,12 @@ enum class ThemeMode {
     DARK
 }
 
+enum class ContrastMode {
+    DEFAULT,
+    MEDIUM,
+    HIGH
+}
+
 enum class TimeLapseQuality(
     val label: String,
     val shortSidePx: Int,
@@ -31,6 +37,7 @@ enum class TimeLapseQuality(
 @Immutable
 data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.DARK,
+    val contrastMode: ContrastMode = ContrastMode.DEFAULT,
     val dynamicColor: Boolean = true,
     val keepScreenOn: Boolean = true,
     val defaultOpacity: Float = 0.55f,
@@ -39,7 +46,9 @@ data class AppSettings(
     val timeLapseIntervalSeconds: Int = 2,
     val timeLapseQuality: TimeLapseQuality = TimeLapseQuality.QUALITY_720P,
     val timeLapseIncludeOverlay: Boolean = false,
-    val timeLapseCountdownSeconds: Int = 3
+    val timeLapseCountdownSeconds: Int = 3,
+    val autoCheckUpdates: Boolean = true,
+    val lastUpdateCheckEpochMs: Long = 0L
 ) {
     companion object {
         val SUPPORTED_INTERVALS_SECONDS = listOf(1, 2, 5, 10)

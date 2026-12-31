@@ -1,15 +1,20 @@
 package com.example.ui.theme
 
 import android.content.Context
+import android.database.ContentObserver
 import android.graphics.drawable.ColorDrawable
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.view.WindowManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.rememberTransition
@@ -28,9 +33,25 @@ import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MotionScheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,15 +67,29 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import com.example.R
+import kotlinx.coroutines.delay
+
+val LocalAnimationsEnabled = compositionLocalOf { true }
 
 /**
- * Standard Material 3 Easing curves and durations.
+ * Instant [MotionScheme] used automatically when system Animator Duration Scale is 0.
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+object InstantMotionScheme : MotionScheme {
+    override fun <T> defaultSpatialSpec(): FiniteAnimationSpec<T> = snap()
+    override fun <T> fastSpatialSpec(): FiniteAnimationSpec<T> = snap()
+    override fun <T> slowSpatialSpec(): FiniteAnimationSpec<T> = snap()
+    override fun <T> defaultEffectsSpec(): FiniteAnimationSpec<T> = snap()
+    override fun <T> fastEffectsSpec(): FiniteAnimationSpec<T> = snap()
+    override fun <T> slowEffectsSpec(): FiniteAnimationSpec<T> = snap()
+}
+
 object TraceMotion {
     val EmphasizedEasing = CubicBezierEasing(0.2f, 0.0f, 0.0f, 1.0f)
     val EmphasizedDecelerateEasing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
@@ -70,14 +105,12 @@ object TraceMotion {
     const val DURATION_SHARED_AXIS = 300
     const val DURATION_CONTAINER_TRANSFORM = 350
     const val DURATION_COUNTDOWN_IN = 400
+    const val MORPH_TAP_HOLD_MS = 120L
 
     fun duration(baseMs: Int, animationsEnabled: Boolean): Int =
         if (animationsEnabled) baseMs else 0
 }
 
-/**
- * Checks whether system animator duration scale is enabled (> 0f).
- */
 fun Context.areSystemAnimationsEnabled(): Boolean {
     return runCatching {
         Settings.Global.getFloat(
@@ -88,34 +121,270 @@ fun Context.areSystemAnimationsEnabled(): Boolean {
     }.getOrDefault(true)
 }
 
+/**
+ * Live observer for Settings.Global.ANIMATOR_DURATION_SCALE so toggling animations
+ * in Developer Options takes effect immediately without restarting the app.
+ */
 @Composable
-fun rememberAnimationsEnabled(): Boolean {
+fun observeSystemAnimationsEnabled(): Boolean {
     val context = LocalContext.current
-    return remember(context) { context.areSystemAnimationsEnabled() }
+    var enabled by remember(context) { mutableStateOf(context.areSystemAnimationsEnabled()) }
+
+    DisposableEffect(context) {
+        val resolver = context.contentResolver
+        val uri = Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE)
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                enabled = context.areSystemAnimationsEnabled()
+            }
+        }
+        runCatching {
+            resolver.registerContentObserver(uri, false, observer)
+        }
+        onDispose {
+            runCatching {
+                resolver.unregisterContentObserver(observer)
+            }
+        }
+    }
+    return enabled
+}
+
+@Composable
+fun rememberAnimationsEnabled(): Boolean = LocalAnimationsEnabled.current
+
+/**
+ * Returns true while [interactionSource] is pressed and holds briefly after release so even
+ * very quick taps visibly trigger corner-shape morphing and expressive spring rebound.
+ */
+@Composable
+fun rememberExpressiveMorphed(
+    interactionSource: InteractionSource,
+    enabled: Boolean = true
+): Boolean {
+    val animationsEnabled = rememberAnimationsEnabled()
+    val isPressed by interactionSource.collectIsPressedAsState()
+    var holdActive by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isPressed, enabled, animationsEnabled) {
+        if (!enabled || !animationsEnabled) {
+            holdActive = false
+        } else if (isPressed) {
+            holdActive = true
+        } else if (holdActive) {
+            delay(TraceMotion.MORPH_TAP_HOLD_MS)
+            holdActive = false
+        }
+    }
+
+    return enabled && animationsEnabled && (isPressed || holdActive)
 }
 
 /**
- * Applies a subtle press scale to 0.97f on tap down and springs back to 1f on release (no bounce),
- * Driven by an [InteractionSource].
+ * Spring-animated corner radius for press/selection shape morphing using MaterialTheme.motionScheme.
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun rememberMorphingCornerRadius(
+    selected: Boolean,
+    pressed: Boolean = false,
+    defaultRadius: Dp = 24.dp,
+    selectedRadius: Dp = 18.dp,
+    pressedRadius: Dp = 12.dp
+): Dp {
+    val target = when {
+        pressed -> pressedRadius
+        selected -> selectedRadius
+        else -> defaultRadius
+    }
+    val corner by animateDpAsState(
+        targetValue = target,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "morph_corner_radius"
+    )
+    return corner
+}
+
+/**
+ * Spring-animated per-corner [RoundedCornerShape] that visibly morphs on press/click
+ * using [MaterialTheme.motionScheme.fastSpatialSpec].
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun rememberMorphingCornerShape(
+    topStart: Dp,
+    topEnd: Dp,
+    bottomStart: Dp,
+    bottomEnd: Dp,
+    pressed: Boolean,
+    pressedTopStart: Dp = 12.dp,
+    pressedTopEnd: Dp = 12.dp,
+    pressedBottomStart: Dp = 12.dp,
+    pressedBottomEnd: Dp = 12.dp
+): RoundedCornerShape {
+    val spatialSpec = MaterialTheme.motionScheme.fastSpatialSpec<Dp>()
+    val animTopStart by animateDpAsState(
+        targetValue = if (pressed) pressedTopStart else topStart,
+        animationSpec = spatialSpec,
+        label = "morph_ts"
+    )
+    val animTopEnd by animateDpAsState(
+        targetValue = if (pressed) pressedTopEnd else topEnd,
+        animationSpec = spatialSpec,
+        label = "morph_te"
+    )
+    val animBottomStart by animateDpAsState(
+        targetValue = if (pressed) pressedBottomStart else bottomStart,
+        animationSpec = spatialSpec,
+        label = "morph_bs"
+    )
+    val animBottomEnd by animateDpAsState(
+        targetValue = if (pressed) pressedBottomEnd else bottomEnd,
+        animationSpec = spatialSpec,
+        label = "morph_be"
+    )
+    return RoundedCornerShape(
+        topStart = animTopStart,
+        topEnd = animTopEnd,
+        bottomStart = animBottomStart,
+        bottomEnd = animBottomEnd
+    )
+}
+
+/**
+ * Grouped-list row shape that morphs its corners with expressive spring motion on press/click.
+ * Items inside a multi-row group spring toward pill corners (28.dp); standalone rows compress to 12.dp.
+ */
+@Composable
+fun rememberGroupedMorphingShape(
+    index: Int,
+    count: Int,
+    interactionSource: InteractionSource,
+    enabled: Boolean = true,
+    outerRadius: Dp = 24.dp,
+    innerRadius: Dp = 6.dp,
+    pressedGroupRadius: Dp = 28.dp,
+    pressedSingleRadius: Dp = 12.dp
+): RoundedCornerShape {
+    val isMorphed = rememberExpressiveMorphed(interactionSource, enabled = enabled)
+    val restingTop = if (count <= 1 || index == 0) outerRadius else innerRadius
+    val restingBottom = if (count <= 1 || index == count - 1) outerRadius else innerRadius
+    val pressedTarget = if (count <= 1) pressedSingleRadius else pressedGroupRadius
+    return rememberMorphingCornerShape(
+        topStart = restingTop,
+        topEnd = restingTop,
+        bottomStart = restingBottom,
+        bottomEnd = restingBottom,
+        pressed = isMorphed,
+        pressedTopStart = pressedTarget,
+        pressedTopEnd = pressedTarget,
+        pressedBottomStart = pressedTarget,
+        pressedBottomEnd = pressedTarget
+    )
+}
+
+/**
+ * Compact Expressive Switch with Check icon when checked and Close icon when unchecked.
+ */
+@Composable
+fun ExpressiveSwitch(
+    checked: Boolean,
+    onCheckedChange: ((Boolean) -> Unit)?,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
+) {
+    Switch(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        enabled = enabled,
+        modifier = modifier,
+        thumbContent = {
+            Icon(
+                imageVector = if (checked) Icons.Rounded.Check else Icons.Rounded.Close,
+                contentDescription = null,
+                modifier = Modifier.size(SwitchDefaults.IconSize)
+            )
+        },
+        colors = SwitchDefaults.colors(
+            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+            checkedTrackColor = MaterialTheme.colorScheme.primary,
+            checkedIconColor = MaterialTheme.colorScheme.primary,
+            uncheckedThumbColor = MaterialTheme.colorScheme.outline,
+            uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+            uncheckedBorderColor = MaterialTheme.colorScheme.outline,
+            uncheckedIconColor = MaterialTheme.colorScheme.surfaceContainerHighest
+        )
+    )
+}
+
+/**
+ * LoadingIndicator for short waits; renders a static progress indicator when animations are disabled.
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun ExpressiveLoadingIndicator(
+    modifier: Modifier = Modifier
+) {
+    val animationsEnabled = rememberAnimationsEnabled()
+    if (animationsEnabled) {
+        LoadingIndicator(
+            modifier = modifier,
+            color = MaterialTheme.colorScheme.primary
+        )
+    } else {
+        Icon(
+            imageVector = Icons.Rounded.Check,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = modifier.size(20.dp)
+        )
+    }
+}
+
+/**
+ * LinearWavyProgressIndicator for longer tasks; falls back to static LinearProgressIndicator when disabled.
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun ExpressiveWavyLinearProgress(
+    modifier: Modifier = Modifier,
+    progress: Float? = null
+) {
+    val animationsEnabled = rememberAnimationsEnabled()
+    if (animationsEnabled) {
+        if (progress != null) {
+            LinearWavyProgressIndicator(
+                progress = { progress.coerceIn(0f, 1f) },
+                modifier = modifier
+            )
+        } else {
+            LinearWavyProgressIndicator(modifier = modifier)
+        }
+    } else {
+        if (progress != null) {
+            LinearProgressIndicator(
+                progress = { progress.coerceIn(0f, 1f) },
+                modifier = modifier
+            )
+        } else {
+            LinearProgressIndicator(
+                progress = { 0.5f },
+                modifier = modifier
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 fun Modifier.pressScale(
     interactionSource: InteractionSource,
     enabled: Boolean = true,
-    pressedScale: Float = 0.97f
+    pressedScale: Float = 0.96f
 ): Modifier = composed {
-    val animationsEnabled = rememberAnimationsEnabled()
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val target = if (enabled && isPressed && animationsEnabled) pressedScale else 1f
+    val isMorphed = rememberExpressiveMorphed(interactionSource, enabled = enabled)
     val scale by animateFloatAsState(
-        targetValue = target,
-        animationSpec = if (animationsEnabled) {
-            spring(
-                dampingRatio = Spring.DampingRatioNoBouncy,
-                stiffness = Spring.StiffnessMediumLow
-            )
-        } else {
-            snap()
-        },
+        targetValue = if (isMorphed) pressedScale else 1f,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
         label = "press_scale"
     )
     this.graphicsLayer {
@@ -124,27 +393,30 @@ fun Modifier.pressScale(
     }
 }
 
-/**
- * Self-contained press scale modifier for composables that manage their own internal InteractionSource.
- * Observes pointer down/up on the Initial pass without consuming events so ripples and clicks work normally.
- */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 fun Modifier.tapPressScale(
     enabled: Boolean = true,
-    pressedScale: Float = 0.97f
+    pressedScale: Float = 0.96f
 ): Modifier = composed {
     val animationsEnabled = rememberAnimationsEnabled()
     var isPressed by remember { mutableStateOf(false) }
-    val target = if (enabled && isPressed && animationsEnabled) pressedScale else 1f
+    var holdActive by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isPressed, enabled, animationsEnabled) {
+        if (!enabled || !animationsEnabled) {
+            holdActive = false
+        } else if (isPressed) {
+            holdActive = true
+        } else if (holdActive) {
+            delay(TraceMotion.MORPH_TAP_HOLD_MS)
+            holdActive = false
+        }
+    }
+
+    val isMorphed = enabled && animationsEnabled && (isPressed || holdActive)
     val scale by animateFloatAsState(
-        targetValue = target,
-        animationSpec = if (animationsEnabled) {
-            spring(
-                dampingRatio = Spring.DampingRatioNoBouncy,
-                stiffness = Spring.StiffnessMediumLow
-            )
-        } else {
-            snap()
-        },
+        targetValue = if (isMorphed) pressedScale else 1f,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
         label = "tap_press_scale"
     )
     this
@@ -166,9 +438,6 @@ fun Modifier.tapPressScale(
         }
 }
 
-/**
- * Animates slider value tooltip fade and subtle scale (0.92f -> 1f) while dragging or pressing.
- */
 fun Modifier.sliderLabelTransition(
     interactionSource: InteractionSource
 ): Modifier = composed {
@@ -194,9 +463,6 @@ fun Modifier.sliderLabelTransition(
     }
 }
 
-/**
- * Fades in content inside a bottom sheet 50 ms after the sheet starts moving.
- */
 @Composable
 fun SheetDelayedContent(
     modifier: Modifier = Modifier,
@@ -229,9 +495,6 @@ fun SheetDelayedContent(
     }
 }
 
-/**
- * Staggered entrance animation for Settings cards: fades in from 8.dp below with a 40 ms stagger.
- */
 @Composable
 fun StaggeredSettingsCardEntrance(
     index: Int,
@@ -246,7 +509,7 @@ fun StaggeredSettingsCardEntrance(
         started = true
     }
     val offsetPx = with(LocalDensity.current) { 8.dp.toPx() }
-    val delayMs = (index.coerceAtLeast(0) * 40)
+    val delayMs = (index.coerceAtLeast(0) * 35)
 
     val progress by animateFloatAsState(
         targetValue = if (started) 1f else 0f,
@@ -272,17 +535,6 @@ fun StaggeredSettingsCardEntrance(
     }
 }
 
-/**
- * Native Google / Material 3 dialog wrapper:
- * - Disables any platform/OEM window slide animation or lingering window dim via [DialogWindowProvider]
- *   and keeps the root [Dialog] container at constant full-screen size from frame 1 so Android's
- *   WindowManager never triggers a window-bounds relayout slide.
- * - Open: fades in (0 -> 1) + scales from 0.85 to 1.0 around the dialog's own centre over 250 ms
- *   with emphasized-decelerate easing (cubic-bezier 0.05, 0.7, 0.1, 1.0), with zero translation.
- * - Scrim: fades in over 250 ms to standard scrim colour (black, 32% alpha), no slide.
- * - Close: fades out to 0 + scales to 0.95 over 150 ms with standard accelerate easing,
- *   with the dialog and scrim disappearing together and kept in composition until exit finishes.
- */
 @Composable
 fun AnimatedMaterialDialog(
     visible: Boolean,
@@ -291,8 +543,6 @@ fun AnimatedMaterialDialog(
 ) {
     val animationsEnabled = rememberAnimationsEnabled()
     val transitionState = remember { MutableTransitionState(false) }
-    // Set targetState synchronously during composition so Frame 1 immediately begins the transition
-    // and never measures an empty 0x0 dialog window first.
     transitionState.targetState = visible
 
     if (visible || transitionState.currentState || !transitionState.isIdle) {
@@ -365,12 +615,11 @@ fun AnimatedMaterialDialog(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center
             ) {
-                // Scrim: fades in over 250 ms to black @ 32% alpha and fades out over 150 ms with the dialog
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer { alpha = progress }
-                        .background(Color.Black.copy(alpha = 0.32f))
+                        .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.32f))
                         .clickable(
                             interactionSource = scrimInteractionSource,
                             indication = null,
@@ -379,9 +628,6 @@ fun AnimatedMaterialDialog(
                         )
                 )
 
-                // Dialog card: constant layout bounds centered on screen;
-                // open fade (0 -> 1) + scale (0.85 -> 1.0) around Center in 250 ms (emphasized-decelerate);
-                // close fade (1 -> 0) + scale (1.0 -> 0.95) around Center in 150 ms (standard-accelerate).
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
@@ -412,9 +658,6 @@ fun AnimatedMaterialDialog(
     }
 }
 
-/**
- * Animates snackbar slide-up and fade over 250 ms.
- */
 @Composable
 fun AnimatedSnackbarContainer(
     visible: Boolean,

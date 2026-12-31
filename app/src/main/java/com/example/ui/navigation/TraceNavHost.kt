@@ -4,13 +4,12 @@ import android.Manifest
 import android.content.pm.PackageManager
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -26,8 +25,6 @@ import com.example.ui.home.HomeViewModel
 import com.example.ui.permission.CameraPermissionScreen
 import com.example.ui.settings.SettingsScreen
 import com.example.ui.settings.SettingsViewModel
-import com.example.ui.theme.TraceMotion
-import com.example.ui.theme.rememberAnimationsEnabled
 import com.example.ui.trace.TraceScreen
 import com.example.ui.trace.TraceViewModel
 
@@ -41,22 +38,20 @@ object TraceRoutes {
     const val TRACE = "trace?imageId={$ARG_IMAGE_ID}&projectId={$ARG_PROJECT_ID}"
 
     fun permissionRoute(imageId: String = "", projectId: String = ""): String =
-        "permission?imageId=$imageId&imageId_unused=0&projectId=$projectId".let {
-            "permission?imageId=$imageId&projectId=$projectId"
-        }
+        "permission?imageId=$imageId&projectId=$projectId"
 
     fun traceRoute(imageId: String = "", projectId: String = ""): String =
         "trace?imageId=$imageId&projectId=$projectId"
 }
 
-@OptIn(ExperimentalSharedTransitionApi::class)
+@OptIn(ExperimentalSharedTransitionApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun TraceNavHost(
     modifier: Modifier = Modifier
 ) {
     val navController = rememberNavController()
     val context = LocalContext.current
-    val animationsEnabled = rememberAnimationsEnabled()
+    val motionScheme = MaterialTheme.motionScheme
 
     val navigateToTraceOrPermission = { imageId: String, projectId: String ->
         val hasCameraPermission = ContextCompat.checkSelfPermission(
@@ -71,118 +66,40 @@ fun TraceNavHost(
         }
     }
 
-    val containerDuration = TraceMotion.duration(TraceMotion.DURATION_CONTAINER_TRANSFORM, animationsEnabled)
-    val sharedAxisDuration = TraceMotion.duration(TraceMotion.DURATION_SHARED_AXIS, animationsEnabled)
-    val sharedAxisOutFade = TraceMotion.duration(90, animationsEnabled)
-    val sharedAxisInFade = TraceMotion.duration(210, animationsEnabled)
-
     SharedTransitionLayout(modifier = modifier) {
         NavHost(
             navController = navController,
             startDestination = TraceRoutes.HOME,
             enterTransition = {
-                fadeIn(
-                    animationSpec = tween(
-                        durationMillis = containerDuration,
-                        easing = TraceMotion.EmphasizedEasing
+                fadeIn(animationSpec = motionScheme.defaultEffectsSpec()) +
+                    scaleIn(
+                        initialScale = 0.94f,
+                        animationSpec = motionScheme.defaultSpatialSpec()
                     )
-                )
             },
             exitTransition = {
-                fadeOut(
-                    animationSpec = tween(
-                        durationMillis = containerDuration,
-                        easing = TraceMotion.EmphasizedEasing
+                fadeOut(animationSpec = motionScheme.fastEffectsSpec()) +
+                    scaleOut(
+                        targetScale = 0.97f,
+                        animationSpec = motionScheme.defaultSpatialSpec()
                     )
-                )
             },
             popEnterTransition = {
-                fadeIn(
-                    animationSpec = tween(
-                        durationMillis = containerDuration,
-                        easing = TraceMotion.EmphasizedEasing
+                fadeIn(animationSpec = motionScheme.defaultEffectsSpec()) +
+                    scaleIn(
+                        initialScale = 0.97f,
+                        animationSpec = motionScheme.defaultSpatialSpec()
                     )
-                )
             },
             popExitTransition = {
-                scaleOut(
-                    targetScale = 0.90f,
-                    animationSpec = tween(
-                        durationMillis = containerDuration,
-                        easing = TraceMotion.EmphasizedEasing
+                fadeOut(animationSpec = motionScheme.fastEffectsSpec()) +
+                    scaleOut(
+                        targetScale = 0.94f,
+                        animationSpec = motionScheme.defaultSpatialSpec()
                     )
-                ) + slideOutHorizontally(
-                    targetOffsetX = { fullWidth -> (fullWidth * 0.10f).toInt() },
-                    animationSpec = tween(
-                        durationMillis = containerDuration,
-                        easing = TraceMotion.EmphasizedEasing
-                    )
-                ) + fadeOut(
-                    animationSpec = tween(
-                        durationMillis = containerDuration,
-                        easing = TraceMotion.EmphasizedEasing
-                    )
-                )
             }
         ) {
-            composable(
-                route = TraceRoutes.HOME,
-                exitTransition = {
-                    when (targetState.destination.route) {
-                        TraceRoutes.SETTINGS -> {
-                            // Shared axis X: outgoing fades to 0 in first 90 ms while sliding over 300 ms
-                            slideOutHorizontally(
-                                targetOffsetX = { fullWidth -> -(fullWidth * 0.15f).toInt() },
-                                animationSpec = tween(
-                                    durationMillis = sharedAxisDuration,
-                                    easing = TraceMotion.EmphasizedEasing
-                                )
-                            ) + fadeOut(
-                                animationSpec = tween(
-                                    durationMillis = sharedAxisOutFade,
-                                    easing = TraceMotion.StandardAccelerateEasing
-                                )
-                            )
-                        }
-                        else -> {
-                            fadeOut(
-                                animationSpec = tween(
-                                    durationMillis = containerDuration,
-                                    easing = TraceMotion.EmphasizedEasing
-                                )
-                            )
-                        }
-                    }
-                },
-                popEnterTransition = {
-                    when (initialState.destination.route) {
-                        TraceRoutes.SETTINGS -> {
-                            // Shared axis X return: incoming fades in after 90 ms while sliding over 300 ms
-                            slideInHorizontally(
-                                initialOffsetX = { fullWidth -> -(fullWidth * 0.15f).toInt() },
-                                animationSpec = tween(
-                                    durationMillis = sharedAxisDuration,
-                                    easing = TraceMotion.EmphasizedEasing
-                                )
-                            ) + fadeIn(
-                                animationSpec = tween(
-                                    durationMillis = sharedAxisInFade,
-                                    delayMillis = sharedAxisOutFade,
-                                    easing = TraceMotion.StandardDecelerateEasing
-                                )
-                            )
-                        }
-                        else -> {
-                            fadeIn(
-                                animationSpec = tween(
-                                    durationMillis = containerDuration,
-                                    easing = TraceMotion.EmphasizedEasing
-                                )
-                            )
-                        }
-                    }
-                }
-            ) {
+            composable(route = TraceRoutes.HOME) {
                 val homeViewModel: HomeViewModel = viewModel()
                 HomeScreen(
                     viewModel = homeViewModel,
@@ -200,46 +117,7 @@ fun TraceNavHost(
                 )
             }
 
-            composable(
-                route = TraceRoutes.SETTINGS,
-                enterTransition = {
-                    // Shared axis X forward: 300 ms slide, incoming fades in over 210 ms after 90 ms
-                    slideInHorizontally(
-                        initialOffsetX = { fullWidth -> (fullWidth * 0.15f).toInt() },
-                        animationSpec = tween(
-                            durationMillis = sharedAxisDuration,
-                            easing = TraceMotion.EmphasizedEasing
-                        )
-                    ) + fadeIn(
-                        animationSpec = tween(
-                            durationMillis = sharedAxisInFade,
-                            delayMillis = sharedAxisOutFade,
-                            easing = TraceMotion.StandardDecelerateEasing
-                        )
-                    )
-                },
-                popExitTransition = {
-                    // Shared axis X backward + predictive back shrink & slide: outgoing fades to 0 in first 90 ms while sliding & shrinking over 300 ms
-                    scaleOut(
-                        targetScale = 0.92f,
-                        animationSpec = tween(
-                            durationMillis = sharedAxisDuration,
-                            easing = TraceMotion.EmphasizedEasing
-                        )
-                    ) + slideOutHorizontally(
-                        targetOffsetX = { fullWidth -> (fullWidth * 0.15f).toInt() },
-                        animationSpec = tween(
-                            durationMillis = sharedAxisDuration,
-                            easing = TraceMotion.EmphasizedEasing
-                        )
-                    ) + fadeOut(
-                        animationSpec = tween(
-                            durationMillis = sharedAxisOutFade,
-                            easing = TraceMotion.StandardAccelerateEasing
-                        )
-                    )
-                }
-            ) {
+            composable(route = TraceRoutes.SETTINGS) {
                 val settingsViewModel: SettingsViewModel = viewModel()
                 SettingsScreen(
                     viewModel = settingsViewModel,
@@ -260,53 +138,7 @@ fun TraceNavHost(
                         type = NavType.StringType
                         defaultValue = ""
                     }
-                ),
-                enterTransition = {
-                    // Fade through 300 ms
-                    fadeIn(
-                        animationSpec = tween(
-                            durationMillis = sharedAxisInFade,
-                            delayMillis = sharedAxisOutFade,
-                            easing = TraceMotion.StandardDecelerateEasing
-                        )
-                    ) + scaleIn(
-                        initialScale = 0.92f,
-                        animationSpec = tween(
-                            durationMillis = sharedAxisInFade,
-                            delayMillis = sharedAxisOutFade,
-                            easing = TraceMotion.EmphasizedDecelerateEasing
-                        )
-                    )
-                },
-                exitTransition = {
-                    // Fade through 300 ms: outgoing fades out in first 90 ms
-                    fadeOut(
-                        animationSpec = tween(
-                            durationMillis = sharedAxisOutFade,
-                            easing = TraceMotion.StandardAccelerateEasing
-                        )
-                    )
-                },
-                popExitTransition = {
-                    scaleOut(
-                        targetScale = 0.92f,
-                        animationSpec = tween(
-                            durationMillis = sharedAxisDuration,
-                            easing = TraceMotion.EmphasizedEasing
-                        )
-                    ) + slideOutHorizontally(
-                        targetOffsetX = { fullWidth -> (fullWidth * 0.12f).toInt() },
-                        animationSpec = tween(
-                            durationMillis = sharedAxisDuration,
-                            easing = TraceMotion.EmphasizedEasing
-                        )
-                    ) + fadeOut(
-                        animationSpec = tween(
-                            durationMillis = sharedAxisOutFade,
-                            easing = TraceMotion.StandardAccelerateEasing
-                        )
-                    )
-                }
+                )
             ) { backStackEntry ->
                 val imageId = backStackEntry.arguments?.getString(TraceRoutes.ARG_IMAGE_ID).orEmpty()
                 val projectId = backStackEntry.arguments?.getString(TraceRoutes.ARG_PROJECT_ID).orEmpty()
@@ -339,54 +171,7 @@ fun TraceNavHost(
                         type = NavType.StringType
                         defaultValue = ""
                     }
-                ),
-                enterTransition = {
-                    if (initialState.destination.route == TraceRoutes.PERMISSION) {
-                        // Permission screen to Trace screen: fade through, 300 ms
-                        fadeIn(
-                            animationSpec = tween(
-                                durationMillis = sharedAxisInFade,
-                                delayMillis = sharedAxisOutFade,
-                                easing = TraceMotion.StandardDecelerateEasing
-                            )
-                        ) + scaleIn(
-                            initialScale = 0.92f,
-                            animationSpec = tween(
-                                durationMillis = sharedAxisInFade,
-                                delayMillis = sharedAxisOutFade,
-                                easing = TraceMotion.EmphasizedDecelerateEasing
-                            )
-                        )
-                    } else {
-                        // Home to Trace screen: 350 ms emphasized container transform
-                        fadeIn(
-                            animationSpec = tween(
-                                durationMillis = containerDuration,
-                                easing = TraceMotion.EmphasizedEasing
-                            )
-                        )
-                    }
-                },
-                popExitTransition = {
-                    scaleOut(
-                        targetScale = 0.90f,
-                        animationSpec = tween(
-                            durationMillis = containerDuration,
-                            easing = TraceMotion.EmphasizedEasing
-                        )
-                    ) + slideOutHorizontally(
-                        targetOffsetX = { fullWidth -> (fullWidth * 0.10f).toInt() },
-                        animationSpec = tween(
-                            durationMillis = containerDuration,
-                            easing = TraceMotion.EmphasizedEasing
-                        )
-                    ) + fadeOut(
-                        animationSpec = tween(
-                            durationMillis = containerDuration,
-                            easing = TraceMotion.EmphasizedEasing
-                        )
-                    )
-                }
+                )
             ) { backStackEntry ->
                 val imageId = backStackEntry.arguments?.getString(TraceRoutes.ARG_IMAGE_ID).orEmpty()
                 val projectId = backStackEntry.arguments?.getString(TraceRoutes.ARG_PROJECT_ID).orEmpty()

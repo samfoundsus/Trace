@@ -20,46 +20,14 @@
 
 ## Building
 
-No signing keys, keystore files, or GitHub secrets are needed to build or release the app—release builds are minified and shrunk with R8 and signed automatically with the default debug signing config.
-Because the auto-generated debug signing key differs per build environment, updates cannot install directly over an older build; uninstall the previous build first and use the in-app backup to keep your projects.
-
 ```bash
-gradle assembleDebug
-gradle assembleRelease
-gradle testDebugUnitTest
+./gradlew assembleDebug
+./gradlew assembleRelease
+./gradlew :app:testDebugUnitTest
 ```
 
-## Versioning and releases
+Local builds default to version `0.1.0` (`versionCode` `1`) and fall back to debug signing when release signing properties are not provided.
 
-### Single Source of Truth (`version.properties`)
+## Automatic Releases
 
-All version numbers live in `version.properties` at the repository root:
-
-```properties
-VERSION_MAJOR=1
-VERSION_MINOR=1
-VERSION_PATCH=0
-VERSION_CODE_OFFSET=100
-```
-
-`app/build.gradle.kts` reads `version.properties` at build time:
-
-- **`versionName`**: Set to `MAJOR.MINOR.PATCH` (e.g. `1.1.0`) for local builds, and `MAJOR.MINOR.PATCH (build <run_number>)` (e.g. `1.1.0 (build 57)`) for CI builds.
-- **`versionCode`**: Computed as `buildNumber + VERSION_CODE_OFFSET` (where `buildNumber` is passed via `-PbuildNumber` from `github.run_number` in CI, or `1` for local builds).
-- **Why `VERSION_CODE_OFFSET` exists**: Android requires `versionCode` to strictly increase for every update. If the GitHub Actions workflow is ever recreated and `github.run_number` resets to `1`, increase `VERSION_CODE_OFFSET` in `version.properties` above the last published `versionCode` so future builds never collide or regress.
-- **Settings → About Card**: Displays **Version** (`1.1.0`), **Build** (`buildNumber`), and **Commit** (short 7-character Git SHA injected via `-PgitCommit` in CI, or `local` on local builds).
-
-### How to Cut a Release
-
-1. **Automatic Release on Push to `main`**:
-   - Pushing or merging a pull request to `main` runs `gradle testDebugUnitTest`, builds the R8-minified release APK (`trace-<MAJOR.MINOR.PATCH>-b<run_number>.apk`), generates a SHA-256 checksum file (`.apk.sha256`), and publishes a GitHub Release tagged `v<MAJOR.MINOR.PATCH>-b<run_number>` titled `Trace <versionName>`.
-   - Release notes are automatically generated from commit messages since the previous release tag and grouped by prefix (`feat`, `fix`, `perf`, `ui`, `chore`).
-   - Pull requests and pushes to any branch other than `main` run unit tests and upload a debug APK artifact without creating a release.
-2. **Manual Version Bump via GitHub Actions (`workflow_dispatch`)**:
-   - Open **Actions → Build and Release APK → Run workflow** on `main`.
-   - Choose **`release_type`**:
-     - `none` — Build and release the current version in `version.properties`.
-     - `patch` — Increment `VERSION_PATCH` (e.g. `1.1.0` → `1.1.1`).
-     - `minor` — Increment `VERSION_MINOR` and reset `VERSION_PATCH=0` (e.g. `1.1.0` → `1.2.0`).
-     - `major` — Increment `VERSION_MAJOR` and reset `VERSION_MINOR=0, VERSION_PATCH=0` (e.g. `1.1.0` → `2.0.0`).
-   - When `patch`, `minor`, or `major` is selected, the workflow updates `version.properties`, commits it back to `main` as `chore: bump version to X.Y.Z`, and immediately builds and publishes the new release.
+Every push to `main` (except documentation-only `**.md` changes) automatically builds a signed release APK and publishes it as the latest GitHub Release with generated release notes. The version number bumps automatically from the latest release tag (`patch` by default, or choose `patch`, `minor`, or `major` when running the workflow manually). Include `[skip ci]` in a commit message to skip publishing a release for that push.
